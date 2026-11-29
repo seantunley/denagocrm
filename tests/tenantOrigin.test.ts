@@ -372,6 +372,8 @@ test("no outbound URL builder is left on the platform base by accident", () => {
       "a workspace's own Threads app's WEBHOOK callback and OAuth redirect (2026-11-21). Inbound, like Telegram's: the platform's own address, which keeps working whatever domain the workspace uses",
     "src/components/settings/MetaOwnAppBox.tsx":
       "a workspace's own Meta app's WEBHOOK callback (2026-11-21). Inbound, like Telegram's: the platform's own address plus ?workspace=, which keeps working whatever domain the workspace uses",
+    "src/app/actions/integrationFlow.ts":
+      "the WhatsApp test checks Meta delivers to the callback MetaOwnAppBox shows (2026-11-29). Inbound: the platform's own address, so it must be built the same way to compare equal",
   };
   const root = path.join(root_, "src");
   const offenders: string[] = [];
