@@ -454,7 +454,13 @@ function fakeMeta(state: MetaState, calls: string[] = []) {
     const auth = String((init?.headers as Record<string, string> | undefined)?.Authorization ?? "");
     calls.push(`${method} ${path}`);
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    if (path.startsWith("app?")) {
+      // The token says which app it is from, asked with itself.
+      return tokenApp && auth === `Bearer ${SECRET}` ? json({ id: tokenApp }) : json({ error: { code: 190 } }, 400);
+    }
     if (path.startsWith("debug_token")) {
+      // As Meta documents: only the token's OWN app's access token may inspect it — never the token itself.
+      if (!tokenApp || auth !== `Bearer ${tokenApp}|app-secret-value`) return json({ error: { code: 190, message: "requires an app access token" } }, 400);
       return json({ data: { ...(tokenApp ? { app_id: tokenApp } : {}), granular_scopes: state.noAccounts ? [] : [{ scope: "whatsapp_business_management", target_ids: ["waba-other", "waba-1"] }] } });
     }
     if (path.endsWith("/subscriptions")) {
@@ -507,9 +513,29 @@ test("ONLY A FOREIGN APP subscribed, token from our app: ours is subscribed — 
 test("only a foreign app subscribed, token from ANOTHER app: never green, never subscribed with the wrong app", async () => {
   const calls: string[] = [];
   const [w] = await warning({ tokenApp: "999", subscribers: ["999"] }, calls);
-  assert.equal(w?.code, "not_subscribed");
-  assert.match(w.message, /Incoming messages will NOT arrive: .*different app, not this CRM's.*token belongs to another app/);
+  assert.equal(w?.code, "subscription_unconfirmed");
+  assert.match(w.message, /different Meta app than the one this CRM receives WhatsApp messages with/);
   assert.ok(!calls.some((c) => c.startsWith("POST")));
+});
+
+test("debug_token is asked with the receiving app's own token — never the WhatsApp token it inspects", async () => {
+  const seen: { path: string; auth: string }[] = [];
+  const meta = fakeMeta({ subscribers: [OURS] });
+  const result = await probeWhatsApp(WA_PROBE, {
+    fetch: async (url: string, init?: RequestInit) => {
+      seen.push({ path: url, auth: String((init?.headers as Record<string, string> | undefined)?.Authorization ?? "") });
+      return meta(url, init);
+    },
+    checkWebhook: reachable,
+    receivingApp: OUR_APP,
+  });
+  assert.ok(result.ok && result.warnings.length === 0);
+  const debug = seen.filter((s) => s.path.includes("debug_token"));
+  assert.equal(debug.length, 1);
+  assert.equal(debug[0].auth, `Bearer ${OURS}|app-secret-value`);
+  // Platform and own-app modes both: a workspace's own app is the token's app, its secret saved here.
+  const own = await probeWith({ subscribers: [OURS] }, [], { appId: null, appSecret: "app-secret-value", callbackUrl: CALLBACK });
+  assert.ok(own.ok && own.warnings.length === 0);
 });
 
 test("several apps, none ours: subscribes ours; none at all: subscribes ours", async () => {
