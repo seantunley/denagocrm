@@ -14,7 +14,10 @@ const permissions = readFileSync("src/lib/permissions.ts", "utf8");
 
 test("the workspace's owner, and only in the workspace being acted in, holds every permission", () => {
   // Decided in the same read as their roles, against the ACTING workspace's own row — never a claim or another tenant.
-  assert.match(query, /SELECT \$\{WORKSPACE_OWNER\} AS key\s*WHERE EXISTS \(SELECT 1 FROM "Tenant" t WHERE t\.id = \$\{tenantId\} AND t\."ownerUserId" = \$\{userId\}\)/);
+  const ownerCheck = /SELECT \$\{WORKSPACE_OWNER\} AS key\s*WHERE EXISTS \(SELECT 1 FROM "Tenant" t WHERE t\.id = \$\{tenantId\} AND t\."ownerUserId" = \$\{userId\}\)/g;
+  // In BOTH enforcement modes — off and monitor are supported rollback modes, not just enforce.
+  assert.equal(query.match(ownerCheck)?.length, 2);
+  assert.match(query, /const tenantId = await actingWorkspaceId\(\);/);
   assert.match(query, /if \(granted\.has\(WORKSPACE_OWNER\)\) \{[\s\S]*?for \(const key of PERMISSIONS\) granted\.add\(key\);/);
   // The marker itself confers nothing on its own (usablePermissions drops every "__" key).
   assert.match(query, /export const WORKSPACE_OWNER = "__workspace_owner__";/);

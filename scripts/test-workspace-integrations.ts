@@ -197,6 +197,20 @@ async function main() {
     check("the owner may decide a step addressed to the owner; a member may not",
       canActOnStep(ownerStep, asUser(ownerA), await as(ownerA, () => ownsActingWorkspace(asUser(ownerA))))
       && !canActOnStep(ownerStep, asUser(memberA), await as(memberA, () => ownsActingWorkspace(asUser(memberA)))));
+
+    // Off and monitor are supported rollback modes: ownership must hold — and stay inside its workspace — there too.
+    __setTenantEnforcingForTests(false);
+    try {
+      const offCore = await held(ownerA, core);
+      check("enforcement off: the owner still holds every permission outside a module", offCore.length === core.length, `missing: ${core.filter((k) => !offCore.includes(k)).join(", ")}`);
+      check("…none whose module is switched off", (await held(ownerA, moduled)).length === 0);
+      check("…a member gains nothing", (await held(memberA, core)).length === 0);
+      check("…another workspace's owner gains nothing here", !(await runInTenantScope({ tenantId: A, system: false }, () => getUserPermissions(ownerB.id))).has(WORKSPACE_OWNER));
+      check("…this owner gains nothing in another workspace", !(await runInTenantScope({ tenantId: B, system: false }, () => getUserPermissions(ownerA.id))).has(WORKSPACE_OWNER));
+      check("…and with no workspace at all, ownership grants nothing", !(await runInTenantScope({ tenantId: null, system: false }, () => getUserPermissions(ownerA.id))).has(WORKSPACE_OWNER));
+    } finally {
+      __setTenantEnforcingForTests(true);
+    }
   }
 
   console.log("\nA workspace's own website keys — and only what each is for");
