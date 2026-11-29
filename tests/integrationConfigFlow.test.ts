@@ -403,7 +403,7 @@ test("a valid token with an unreachable webhook passes, but warns specifically",
         headers: { "content-type": "application/json" },
       }),
     checkWebhook: async () => ({ reachable: false, detail: "the webhook route returned 404 Not Found" }),
-    checkSubscription: async () => ({ state: "subscribed", apps: ["Denago CRM"], subscribedNow: false }),
+    checkSubscription: async () => ({ state: "subscribed", subscribedNow: false }),
   });
 
   assert.equal(result.ok, true, "a working token must not be rejected because the webhook is down — sending still works");
@@ -421,33 +421,81 @@ test("a reachable webhook produces no warning", async () => {
   const result = await probeWhatsApp(WA_PROBE, {
     fetch: async () => new Response(JSON.stringify({ verified_name: "Denago" }), { status: 200 }),
     checkWebhook: async () => ({ reachable: true, detail: "answered 403" }),
-    checkSubscription: async () => ({ state: "subscribed", apps: ["Denago CRM"], subscribedNow: false }),
+    checkSubscription: async () => ({ state: "subscribed", subscribedNow: false }),
   });
   assert.equal(result.ok, true);
   if (!result.ok) return;
   assert.deepEqual(result.warnings, []);
-  assert.ok(result.facts.some((f) => f.label === "Incoming messages" && /Denago CRM/.test(f.value)));
+  assert.ok(result.facts.some((f) => f.label === "Incoming messages" && /this CRM/.test(f.value)));
 });
 
 // Fourbuy, 2026-11-27: token, number and webhook all passed; Meta sent nothing, because no app was subscribed to the
-// WhatsApp account. The Connected screen now says which — never a green tick over silence.
-const META_OK = (path: string, method: string, apps: unknown[] = [], subscribe = true) => {
-  if (path.includes("debug_token")) return { data: { granular_scopes: [{ scope: "whatsapp_business_management", target_ids: ["waba-other", "waba-1"] }] } };
-  if (path.includes("waba-other/phone_numbers")) return { data: [{ id: "someone-elses-number" }] };
-  if (path.includes("waba-1/phone_numbers")) return { data: [{ id: WA_PROBE.phoneNumberId }] };
-  if (path.includes("subscribed_apps")) return method === "POST" ? { success: subscribe } : { data: apps };
-  return { verified_name: "Fourbuy", display_phone_number: "+1 555-880-8782" };
+// WhatsApp account. The Connected screen now says whether Meta sends to THIS CRM's app — matched by app ID, never a
+// name or a count — and is never green when that can't be proven.
+const OURS = "111";
+const CALLBACK = "https://crm.example.test/api/webhooks/whatsapp?workspace=fourbuy";
+const OUR_APP = { appId: OURS, appSecret: "app-secret-value", callbackUrl: CALLBACK };
+type MetaState = {
+  tokenApp?: string | null;
+  subscribers?: string[];
+  /** What the POST does: adds the token's app, claims success without doing it, or fails. */
+  post?: "works" | "lies" | "fails";
+  hook?: { object?: string; callback_url?: string; active?: boolean; fields?: unknown[] } | null;
+  hooksStatus?: number;
+  /** The token's scopes name no WhatsApp account. */
+  noAccounts?: boolean;
 };
-const metaFetch = (apps: unknown[] = [], subscribe = true, calls: string[] = []) => async (url: string, init?: RequestInit) => {
-  const method = init?.method ?? "GET";
-  calls.push(`${method} ${url.replace(/^https:\/\/graph\.facebook\.com\/v[\d.]+\//, "")}`);
-  return new Response(JSON.stringify(META_OK(url, method, apps, subscribe)), { status: 200 });
-};
+function fakeMeta(state: MetaState, calls: string[] = []) {
+  const subscribers = [...(state.subscribers ?? [])];
+  const tokenApp = state.tokenApp === undefined ? OURS : state.tokenApp;
+  return async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const path = url.replace(/^https:\/\/graph\.facebook\.com\/v[\d.]+\//, "");
+    const auth = String((init?.headers as Record<string, string> | undefined)?.Authorization ?? "");
+    calls.push(`${method} ${path}`);
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    if (path.startsWith("debug_token")) {
+      return json({ data: { ...(tokenApp ? { app_id: tokenApp } : {}), granular_scopes: state.noAccounts ? [] : [{ scope: "whatsapp_business_management", target_ids: ["waba-other", "waba-1"] }] } });
+    }
+    if (path.endsWith("/subscriptions")) {
+      // Only that app's own credentials open its webhook settings.
+      if (auth !== `Bearer ${path.split("/")[0]}|app-secret-value` || state.hooksStatus) return json({ error: { code: 190 } }, state.hooksStatus ?? 400);
+      const hook = state.hook === undefined ? { object: "whatsapp_business_account", callback_url: CALLBACK, active: true, fields: [{ name: "messages", version: "v21.0" }] } : state.hook;
+      return json({ data: hook ? [hook] : [] });
+    }
+    if (path.startsWith("waba-other/phone_numbers")) return json({ data: [{ id: "someone-elses-number" }] });
+    if (path.startsWith("waba-1/phone_numbers")) return json({ data: [{ id: WA_PROBE.phoneNumberId }] });
+    if (path === "waba-1/subscribed_apps" && method === "POST") {
+      if (state.post === "fails") return json({ error: { code: 200 } }, 403);
+      if (state.post !== "lies" && tokenApp) subscribers.push(tokenApp);
+      return json({ success: true });
+    }
+    if (path === "waba-1/subscribed_apps") return json({ data: subscribers.map((id) => (id ? { whatsapp_business_api_data: { id, name: `App ${id}` } } : { whatsapp_business_api_data: { name: "No id" } })) });
+    return json({ verified_name: "Fourbuy", display_phone_number: "+1 555-880-8782" });
+  };
+}
 const reachable = async () => ({ reachable: true, detail: "answered 403" });
+const probeWith = (state: MetaState, calls: string[] = [], app: typeof OUR_APP | { appId: null; appSecret: string; callbackUrl: string } | null = OUR_APP) =>
+  probeWhatsApp(WA_PROBE, { fetch: fakeMeta(state, calls), checkWebhook: reachable, receivingApp: app });
+const warning = async (state: MetaState, calls: string[] = []) => {
+  const result = await probeWith(state, calls);
+  assert.equal(result.ok, true, "sending still works, so it is saved");
+  return result.ok ? result.warnings : [];
+};
 
-test("an account Meta sends nothing from is subscribed — the number's own account, never another", async () => {
+test("our app already subscribed: green, and nothing is changed", async () => {
   const calls: string[] = [];
-  const result = await probeWhatsApp(WA_PROBE, { fetch: metaFetch([], true, calls), checkWebhook: reachable });
+  const result = await probeWith({ subscribers: ["999", OURS] }, calls);
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(result.warnings, []);
+  assert.ok(result.facts.some((f) => f.label === "Incoming messages" && f.value === "Meta sends them to this CRM"));
+  assert.ok(!calls.some((c) => c.startsWith("POST")), "no change when it already works");
+});
+
+test("ONLY A FOREIGN APP subscribed, token from our app: ours is subscribed — the number's own account, never another", async () => {
+  const calls: string[] = [];
+  const result = await probeWith({ subscribers: ["999"] }, calls);
   assert.equal(result.ok, true);
   if (!result.ok) return;
   assert.deepEqual(result.warnings, []);
@@ -456,32 +504,85 @@ test("an account Meta sends nothing from is subscribed — the number's own acco
   assert.ok(!calls.some((c) => c.startsWith("POST waba-other")), "only the account this number is on is touched");
 });
 
-test("already subscribed: nothing is changed, and the app is named", async () => {
+test("only a foreign app subscribed, token from ANOTHER app: never green, never subscribed with the wrong app", async () => {
   const calls: string[] = [];
-  const result = await probeWhatsApp(WA_PROBE, { fetch: metaFetch([{ whatsapp_business_api_data: { name: "Fourbuy CRM" } }], true, calls), checkWebhook: reachable });
-  assert.equal(result.ok, true);
-  if (!result.ok) return;
-  assert.ok(result.facts.some((f) => f.label === "Incoming messages" && /Fourbuy CRM/.test(f.value)));
-  assert.ok(!calls.some((c) => c.startsWith("POST")), "no change when it already works");
+  const [w] = await warning({ tokenApp: "999", subscribers: ["999"] }, calls);
+  assert.equal(w?.code, "not_subscribed");
+  assert.match(w.message, /Incoming messages will NOT arrive: .*different app, not this CRM's.*token belongs to another app/);
+  assert.ok(!calls.some((c) => c.startsWith("POST")));
 });
 
-test("not subscribed and it can't be: the Connected screen says incoming messages will NOT arrive", async () => {
-  const result = await probeWhatsApp(WA_PROBE, { fetch: metaFetch([], false), checkWebhook: reachable });
-  assert.equal(result.ok, true, "sending still works, so it is saved");
-  if (!result.ok) return;
-  assert.equal(result.warnings[0]?.code, "not_subscribed");
-  assert.match(result.warnings[0].message, /Incoming messages will NOT arrive/);
+test("several apps, none ours: subscribes ours; none at all: subscribes ours", async () => {
+  for (const subscribers of [["999", "888"], []]) {
+    const calls: string[] = [];
+    assert.deepEqual(await warning({ subscribers }, calls), []);
+    assert.ok(calls.includes("POST waba-1/subscribed_apps"));
+  }
 });
 
-test("when Meta won't say which account the number is on, it says so — never silence", async () => {
-  const result = await probeWhatsApp(WA_PROBE, {
-    fetch: async (url: string) => new Response(JSON.stringify(url.includes("debug_token") ? { error: { code: 100 } } : { verified_name: "X" }), { status: url.includes("debug_token") ? 400 : 200 }),
-    checkWebhook: reachable,
-  });
+test("a subscriber with no app ID is never taken for ours", async () => {
+  assert.equal((await warning({ subscribers: [""], post: "fails" }))[0]?.code, "not_subscribed");
+});
+
+test("Meta says success but our app still isn't listed: NOT green", async () => {
+  assert.equal((await warning({ subscribers: [], post: "lies" }))[0]?.code, "not_subscribed");
+  assert.equal((await warning({ subscribers: [], post: "fails" }))[0]?.code, "not_subscribed");
+});
+
+test("our app's webhook points elsewhere, is missing, or lacks \"messages\": NOT green, and says where to point it", async () => {
+  for (const hook of [
+    { object: "whatsapp_business_account", callback_url: "https://old-provider.example/hook", active: true, fields: ["messages"] },
+    { object: "whatsapp_business_account", callback_url: "https://crm.example.test/api/webhooks/whatsapp?workspace=someone-else", active: true, fields: ["messages"] },
+    { object: "whatsapp_business_account", callback_url: CALLBACK, active: true, fields: [{ name: "message_template_status_update" }] },
+    { object: "whatsapp_business_account", callback_url: CALLBACK, active: false, fields: ["messages"] },
+    null,
+  ]) {
+    const calls: string[] = [];
+    const [w] = await warning({ subscribers: [OURS], hook }, calls);
+    assert.equal(w?.code, "not_subscribed", JSON.stringify(hook));
+    assert.ok(w.message.includes(CALLBACK));
+    assert.ok(!calls.some((c) => c.startsWith("POST")), "nothing is subscribed to an app that would not deliver here");
+  }
+});
+
+test("a workspace's own app is the token's app, proven by the secret saved here", async () => {
+  const own = { appId: null, appSecret: "app-secret-value", callbackUrl: CALLBACK };
+  const ok = await probeWith({ subscribers: [OURS] }, [], own);
+  assert.ok(ok.ok && ok.warnings.length === 0);
+  // The saved secret doesn't open the token's app: unconfirmed, never green.
+  const wrong = await probeWith({ subscribers: [OURS], hooksStatus: 400 }, [], own);
+  assert.ok(wrong.ok && wrong.warnings[0]?.code === "subscription_unconfirmed");
+  assert.match(wrong.ok ? wrong.warnings[0].message : "", /different app/);
+});
+
+test("unknown is never green: no app secret, no token app, or Meta won't say which account", async () => {
+  for (const [state, app] of [
+    [{}, null],
+    [{}, { ...OUR_APP, appSecret: null }],
+    [{ tokenApp: null }, { ...OUR_APP, appId: null }],
+  ] as const) {
+    const result = await probeWith(state, [], app as never);
+    assert.ok(result.ok && result.warnings[0]?.code === "subscription_unconfirmed", JSON.stringify(app));
+    assert.ok(result.ok && !result.facts.some((f) => f.label === "Incoming messages"));
+  }
+  const result = await probeWith({ subscribers: [OURS], noAccounts: true });
   assert.equal(result.ok, true);
   if (!result.ok) return;
   assert.equal(result.warnings[0]?.code, "subscription_unconfirmed");
   assert.match(result.warnings[0].message, /Incoming messages couldn't be confirmed/);
+});
+
+test("the app checked is the one the WhatsApp door checks: the workspace's own, else the platform's", () => {
+  const app = readFileSync("src/lib/metaWorkspaceApp.ts", "utf8");
+  assert.match(app, /resolveTenantCredential\(tenantId, "META_OWN_APP_SECRET"\);\s*if \(ownSecret\) return \{ appId: null, appSecret: ownSecret, callbackUrl: workspaceMetaCallbackUrl\(origin, tenant\.slug, "whatsapp"\) \};/);
+  assert.match(app, /validateInSystemScope\(\(\) => Promise\.all\(\[getSetting\("META_APP_ID"\), getSetting\("META_APP_SECRET"\)\]\)\)/);
+  const action = readFileSync("src/app/actions/integrationFlow.ts", "utf8");
+  assert.equal((action.match(/receivingApp: await receivingAppFor\(/g) ?? []).length, 2, "both the setup and the re-test check it");
+});
+
+test("the app secret never appears in anything the probe returns", async () => {
+  const result = await probeWith({ subscribers: ["999"], tokenApp: "999" });
+  assert.ok(!JSON.stringify(result).includes("app-secret-value"));
 });
 
 // ── Reauth policy ───────────────────────────────────────────────────────────

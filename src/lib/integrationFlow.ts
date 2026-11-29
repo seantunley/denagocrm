@@ -114,7 +114,7 @@ export const INTEGRATION_FLOWS: readonly IntegrationFlow[] = [
         id: VERIFY_STEP_ID,
         title: "Test connection",
         blurb:
-          "We ask Meta to describe your number using this token, then check that your webhook is reachable. Nothing is saved unless the token works.",
+          "We ask Meta to describe your number using this token, check that your webhook is reachable, and check that Meta sends this number's incoming messages to this CRM's Meta app. If it doesn't, and this token is from that app, the test switches that on in your Meta account (as Meta's own signup does) and tells you. Nothing is saved unless the token works.",
         fieldKeys: [],
       },
     ],

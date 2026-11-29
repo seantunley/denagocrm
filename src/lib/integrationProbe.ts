@@ -347,42 +347,102 @@ async function defaultWebhookCheck(baseUrl: string, deps: { fetch?: FetchLike })
 }
 
 /**
- * Whether Meta will send this number's incoming messages to an app at all. A WhatsApp Business account delivers
- * webhooks only to the apps subscribed to it (`/{waba}/subscribed_apps`); with none, the token, the number and our
- * webhook all test fine and not one customer message ever arrives (Fourbuy, 2026-11-27: "Connected", then silence).
+ * Whether Meta will send this number's incoming messages to THIS CRM. A WhatsApp Business account delivers webhooks
+ * only to the apps subscribed to it (`/{waba}/subscribed_apps`), and each app only to its own callback URL. Any gap and
+ * the token, the number and our webhook all test fine while not one customer message arrives (Fourbuy, 2026-11-27:
+ * "Connected", then silence) — and "some app is subscribed" is not enough: it may be a previous provider's.
  */
 export type SubscriptionCheck =
-  | { state: "subscribed"; apps: string[]; subscribedNow: boolean }
-  | { state: "not_subscribed" }
+  | { state: "subscribed"; subscribedNow: boolean }
+  | { state: "not_subscribed"; detail: string }
   | { state: "unknown"; detail: string };
 
+/** The Meta app whose WhatsApp webhook reaches this workspace — resolved by the caller (metaWorkspaceApp.ts), never guessed here. */
+export type ReceivingApp = {
+  /** Null for a workspace's own app: it is then the token's own app, PROVEN by opening it with the secret saved here. */
+  appId: string | null;
+  appSecret: string | null;
+  /** Where that app must deliver WhatsApp events for them to reach this workspace. */
+  callbackUrl: string;
+};
+
+function sameCallback(actual: string, expected: string): boolean {
+  try {
+    const [a, e] = [new URL(actual), new URL(expected)];
+    const path = (u: URL) => u.pathname.replace(/\/$/, "");
+    return a.host.toLowerCase() === e.host.toLowerCase() && path(a) === path(e) && a.searchParams.get("workspace") === e.searchParams.get("workspace");
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Finds the ONE account that holds this number (of those the token manages — debug_token's granular scopes), then its
- * subscribed apps. With none, that account is subscribed to the token's own app — what Meta requires and what embedded
- * signup does (whatsappConnect.ts). Never reads or sends a message; touches only the account this number is on.
+ * Proves three things, each by the app's stable ID — never a display name or a count:
+ *  1. the receiving app's WhatsApp webhook is active, points at this CRM's address, and carries "messages";
+ *  2. the account holding THIS number (of those the token manages — debug_token's granular scopes) lists that app;
+ *  3. if it doesn't, and the token belongs to that same app, subscribes it — what embedded signup does
+ *     (whatsappConnect.ts) — and re-reads the list rather than trusting Meta's `success`.
+ * Anything it cannot prove comes back `unknown` or `not_subscribed`, never `subscribed`. Never reads or sends a
+ * message; changes nothing but the one account this number is on.
  */
-async function defaultSubscriptionCheck(input: WhatsAppProbeInput, doFetch: FetchLike): Promise<SubscriptionCheck> {
-  const call = async (method: "GET" | "POST", path: string) => {
-    const res = await doFetch(`${GRAPH}/${path}`, { method, headers: { Authorization: `Bearer ${input.accessToken}` }, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+export async function checkWhatsAppSubscription(input: WhatsAppProbeInput, app: ReceivingApp | null, doFetch: FetchLike): Promise<SubscriptionCheck> {
+  if (!app?.appSecret) return { state: "unknown", detail: "this CRM's Meta app secret isn't saved, so which app Meta sends to can't be checked" };
+  const call = async (method: "GET" | "POST", path: string, token = input.accessToken) => {
+    const res = await doFetch(`${GRAPH}/${path}`, { method, headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
     return { ok: res.ok, body: (await res.json().catch(() => null)) as Record<string, unknown> | null };
   };
   const rows = (body: Record<string, unknown> | null) => ((body?.data as Record<string, unknown>[] | undefined) ?? []);
+  const notSubscribed = (detail: string): SubscriptionCheck => ({ state: "not_subscribed", detail });
   try {
     const debug = await call("GET", `debug_token?input_token=${encodeURIComponent(input.accessToken)}`);
-    const scopes = ((debug.body?.data as { granular_scopes?: { scope?: string; target_ids?: string[] }[] } | undefined)?.granular_scopes ?? []);
-    const accounts = [...new Set(scopes.filter((s) => s.scope?.startsWith("whatsapp_business_")).flatMap((s) => s.target_ids ?? []))];
+    const token = (debug.body?.data ?? {}) as { app_id?: unknown; granular_scopes?: { scope?: string; target_ids?: string[] }[] };
+    const tokenApp = token.app_id == null ? null : String(token.app_id);
+    const appId = app.appId ?? tokenApp;
+    if (!appId) return { state: "unknown", detail: "Meta didn't say which app this token belongs to" };
+
+    // 1. The receiving app delivers WhatsApp messages HERE. Read with that app's own credentials.
+    const hooks = await call("GET", `${encodeURIComponent(appId)}/subscriptions`, `${appId}|${app.appSecret}`);
+    if (!hooks.ok) {
+      return {
+        state: "unknown",
+        detail: app.appId
+          ? "Meta wouldn't show this CRM's Meta app's webhook settings"
+          : "the app secret saved for this workspace doesn't open the Meta app this token comes from — the token may be from a different app",
+      };
+    }
+    const hook = rows(hooks.body).find((row) => row.object === "whatsapp_business_account" && row.active !== false);
+    const configure = `In Meta's App Dashboard → WhatsApp → Configuration, set the callback URL to ${app.callbackUrl} and subscribe it to "messages"`;
+    if (!hook) return notSubscribed(`the Meta app has no WhatsApp webhook set. ${configure}`);
+    const callback = String(hook.callback_url ?? "").slice(0, 200);
+    if (!sameCallback(callback, app.callbackUrl)) return notSubscribed(`the Meta app sends WhatsApp events to ${callback || "no address"}, not to this CRM. ${configure}`);
+    const fields = ((hook.fields as unknown[] | undefined) ?? []).map((f) => (typeof f === "string" ? f : String((f as { name?: unknown })?.name ?? "")));
+    if (!fields.includes("messages")) return notSubscribed(`the Meta app's WhatsApp webhook isn't subscribed to "messages". ${configure}`);
+
+    // 2. The account holding this number sends to that app — matched by ID.
+    const accounts = [...new Set((token.granular_scopes ?? []).filter((s) => s.scope?.startsWith("whatsapp_business_")).flatMap((s) => s.target_ids ?? []))];
     let waba: string | null = null;
     for (const account of accounts.slice(0, 10)) {
       const numbers = await call("GET", `${encodeURIComponent(account)}/phone_numbers?fields=id`);
       if (rows(numbers.body).some((row) => String(row.id) === input.phoneNumberId)) { waba = account; break; }
     }
     if (!waba) return { state: "unknown", detail: "Meta didn't say which WhatsApp Business account this number is on" };
-    const listed = await call("GET", `${encodeURIComponent(waba)}/subscribed_apps`);
-    if (!listed.ok) return { state: "unknown", detail: "Meta didn't say which app this account sends its messages to" };
-    const apps = rows(listed.body).map((app) => String((app.whatsapp_business_api_data as { name?: unknown } | undefined)?.name ?? "an app"));
-    if (apps.length) return { state: "subscribed", apps, subscribedNow: false };
-    const made = await call("POST", `${encodeURIComponent(waba)}/subscribed_apps`);
-    return made.ok && made.body?.success === true ? { state: "subscribed", apps: ["this token's app"], subscribedNow: true } : { state: "not_subscribed" };
+    const onAccount = `${encodeURIComponent(waba)}/subscribed_apps`;
+    const subscribers = async () => {
+      const listed = await call("GET", onAccount);
+      return listed.ok ? rows(listed.body).map((row) => String((row.whatsapp_business_api_data as { id?: unknown } | undefined)?.id ?? "")) : null;
+    };
+    const before = await subscribers();
+    if (!before) return { state: "unknown", detail: "Meta didn't say which apps this account sends its messages to" };
+    if (before.includes(appId)) return { state: "subscribed", subscribedNow: false };
+
+    // 3. Only the token's own app can be subscribed with it.
+    const elsewhere = before.length ? "Meta sends this WhatsApp account's messages to a different app, not this CRM's" : "Meta isn't sending this WhatsApp account's messages to any app";
+    if (tokenApp !== appId) {
+      return notSubscribed(`${elsewhere}, and this token belongs to another app, so the test can't switch it on. Use a System User token from this CRM's Meta app and test again`);
+    }
+    const made = await call("POST", onAccount);
+    const after = made.ok ? await subscribers() : null;
+    return after?.includes(appId) ? { state: "subscribed", subscribedNow: true } : notSubscribed(`${elsewhere}, and switching it on failed`);
   } catch {
     return { state: "unknown", detail: "Meta didn't answer in time" };
   }
@@ -470,10 +530,11 @@ export async function probeWhatsApp(
     baseUrl?: string;
     checkWebhook?: () => Promise<WebhookCheck>;
     checkSubscription?: () => Promise<SubscriptionCheck>;
+    receivingApp?: ReceivingApp | null;
   } = {},
 ): Promise<ProbeResult> {
   const doFetch = deps.fetch ?? fetch;
-  const secrets = [input.accessToken];
+  const secrets = [input.accessToken, deps.receivingApp?.appSecret ?? ""].filter(Boolean);
 
   let res: Response;
   try {
@@ -520,13 +581,13 @@ export async function probeWhatsApp(
   }
 
   // Said on the Connected screen either way — never a green tick over an account Meta sends nothing from.
-  const subscription = deps.checkSubscription ? await deps.checkSubscription() : await defaultSubscriptionCheck(input, doFetch);
+  const subscription = deps.checkSubscription
+    ? await deps.checkSubscription()
+    : await checkWhatsAppSubscription(input, deps.receivingApp ?? null, doFetch);
   if (subscription.state === "not_subscribed") {
     warnings.push({
       code: "not_subscribed",
-      message:
-        "Incoming messages will NOT arrive: Meta isn't sending this WhatsApp account's messages to any app, and subscribing it failed. " +
-        "Messages you send will go. In Meta's App Dashboard → WhatsApp → Configuration, set the webhook to this CRM's address and subscribe it to \"messages\", then test again.",
+      message: `Incoming messages will NOT arrive: ${subscription.detail}. Messages you send will go. Fix that, then test again.`,
     });
   } else if (subscription.state === "unknown") {
     warnings.push({
@@ -543,7 +604,7 @@ export async function probeWhatsApp(
   if (quality) facts.push({ label: "Quality rating", value: quality });
   facts.push({ label: "Phone number ID", value: input.phoneNumberId });
   if (subscription.state === "subscribed") {
-    facts.push({ label: "Incoming messages", value: subscription.subscribedNow ? "Turned on now — Meta will send them here" : `Sent by Meta to ${subscription.apps.join(", ")}` });
+    facts.push({ label: "Incoming messages", value: subscription.subscribedNow ? "Turned on now — Meta will send them to this CRM" : "Meta sends them to this CRM" });
   }
 
   return succeed(
@@ -572,7 +633,7 @@ function appBaseUrlForProbe(): string {
 export async function probeIntegration(
   integrationId: string,
   values: Readonly<Record<string, string>>,
-  deps: { verify?: SmtpVerifier; fetch?: FetchLike; checkWebhook?: () => Promise<WebhookCheck> } = {},
+  deps: { verify?: SmtpVerifier; fetch?: FetchLike; checkWebhook?: () => Promise<WebhookCheck>; receivingApp?: ReceivingApp | null } = {},
 ): Promise<ProbeResult> {
   if (integrationId === "smtp") {
     const portRaw = (values.SMTP_PORT ?? "").trim();
