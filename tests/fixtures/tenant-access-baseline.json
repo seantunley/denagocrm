@@ -132,7 +132,6 @@
   "src/lib/messageReceipts.ts::bypass-write::Communication": 2,
   "src/lib/numbering.ts::unknown-client::JobCard": 1,
   "src/lib/numbering.ts::unknown-client::Quote": 1,
-  "src/lib/permissionQuery.ts::bypass-raw::UserRole": 1,
   "src/lib/permissions.ts::bypass-raw::CustomerCase": 2,
   "src/lib/permissions.ts::bypass-raw::Lead": 1,
   "src/lib/permissions.ts::bypass-raw::TeamMember": 1,
