@@ -186,6 +186,20 @@ export const selectAllMatching = (): GridSelection => ({ ids: [], allMatching: t
 
 export const selectedCount = (sel: GridSelection, total: number) => (sel.allMatching ? total : sel.ids.length);
 
+/**
+ * Exactly which rows a selection means, as one string — order-free; for "all matching", the search AND the count
+ * the person was shown. A preview is recorded against this; the bulk button shows only while the CURRENT selection
+ * has the same one (reviews of #1239: a slow preview of A answered after the ticks moved to B must not unlock B; and
+ * "all 100" previewed must not run as "all 101" after a refresh brought in another row with the same search).
+ */
+export function selectionSignature(sel: GridSelection, q: string, total: number): string {
+  return sel.allMatching ? `all:${total}:${q}` : `ids:${[...sel.ids].sort().join(",")}`;
+}
+
+/** Was THIS selection previewed? Pure, so the stale-answer cases are testable without a browser. */
+export const previewCovers = (previewedSignature: string | null, sel: GridSelection, q: string, total: number) =>
+  previewedSignature !== null && previewedSignature === selectionSignature(sel, q, total);
+
 /** The largest explicit id list the server will check in one go. */
 export const MAX_SELECTED_IDS = 500;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -220,6 +234,25 @@ export function checkSelectedIds(requested: readonly string[], accessible: reado
   const allowed = new Set(accessible);
   const ok = requested.filter((id) => allowed.has(id));
   return { allowed: ok, refused: requested.length - ok.length };
+}
+
+/** The most rows one bulk action will change, even with "Select all". */
+export const MAX_BULK_ROWS = 2000;
+
+/**
+ * What a bulk action DID, row by row. Rows it could not touch are counted, never
+ * named: naming them would tell the person about records they may not see.
+ */
+export function bulkResultText(
+  noun: { one: string; many: string },
+  labels: { done: string; unchanged: string },
+  result: { done: number; unchanged: number; refused: number },
+): string {
+  const name = (n: number) => `${n.toLocaleString("en")} ${n === 1 ? noun.one : noun.many}`;
+  const parts = result.done > 0 ? [`${name(result.done)} ${labels.done}`] : ["Nothing changed"];
+  if (result.unchanged > 0) parts.push(`${name(result.unchanged)} ${labels.unchanged}`);
+  if (result.refused > 0) parts.push(`${name(result.refused)} couldn't be changed — no longer available to you`);
+  return parts.join(" · ");
 }
 
 /** The preview sentence: what an action WOULD touch, and what was left out and why. */
