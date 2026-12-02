@@ -84,6 +84,19 @@ async function attachStageDocument(
   }
 }
 
+/**
+ * Money and a delivery date belong to a LIVE, ACCEPTED quote only: not a draft, sent, declined or cancelled one,
+ * and not one in the trash or replaced by a revision. `markInvoiced` always required "accepted", and the deposit
+ * required an invoice, so this used to hold by implication — until a workspace could switch the invoice step off
+ * (review of #1247). Said outright now, and re-checked under the quote's lock.
+ */
+const LIVE_ACCEPTED = { status: "accepted", deletedAt: null, supersededAt: null } as const;
+function refuseUnlessLiveAccepted(quote: { status: string; deletedAt: Date | null; supersededAt: Date | null }, what: string): void {
+  if (quote.deletedAt) refuse("This quote is in the trash — restore it first.");
+  if (quote.supersededAt) refuse("This quote was replaced by a newer revision — use that one.");
+  if (quote.status !== "accepted") refuse(`Only an accepted quote can ${what} — this one is ${quote.status}.`);
+}
+
 function pickFile(formData: FormData): File | null {
   const file = formData.get("file");
   return file && typeof file === "object" && (file as File).size > 0 ? (file as File) : null;
@@ -143,6 +156,9 @@ export async function markDepositPaid(quoteId: string, formData: FormData) {
     const tenantId = await actingTenantId();
     const quote = await prisma.quote.findFirst({ where: { id: quoteId, tenantId } });
     if (!quote) refuse(QUOTE_GONE);
+    // A deposit is for a LIVE, ACCEPTED quote — checked here and again under the lock below (review of #1247:
+    // with the invoice step off, "invoiced" no longer implied "accepted", so nothing else said so).
+    refuseUnlessLiveAccepted(quote, "take a deposit");
     // Only where this workspace invoices on the board (deliveryInvoiceStep.ts) — the QUOTE's workspace.
     if (!quote.invoicedAt && (await invoiceStepOn(quote.tenantId))) refuse("Invoice this quote before recording a deposit.");
     if (quote.depositPaidAt) refuse("The deposit is already recorded.");
@@ -187,6 +203,8 @@ export async function markDepositPaid(quoteId: string, formData: FormData) {
         prisma.$transaction(async (tx) => {
           const ledger = await lockQuoteLedger(tx, quoteId, tenantId);
           if (!ledger) refuse(QUOTE_GONE);
+          // Its LIVE status, under the lock: a cancellation that landed while the proof was staged wins.
+          refuseUnlessLiveAccepted(ledger.quote, "take a deposit");
           if (ledger.quote.depositPaidAt) refuse("The deposit is already recorded.");
           // Payments come from Xero (2026-11-11): an invoice in Xero takes its deposit from there.
           const xeroOwns = xeroOwnsPayments(ledger.quote, paymentsFromXero);
@@ -209,7 +227,7 @@ export async function markDepositPaid(quoteId: string, formData: FormData) {
             });
           }
           const updated = await tx.quote.updateMany({
-            where: { id: quoteId, tenantId },
+            where: { id: quoteId, tenantId, ...LIVE_ACCEPTED },
             data: { depositPaidAt: new Date(), depositPaidCents: amountCents },
           });
           if (updated.count !== 1) refuse(QUOTE_GONE);
@@ -330,6 +348,7 @@ export async function scheduleDelivery(quoteId: string, formData: FormData) {
       include: { contact: true, lead: { include: { product: true } }, items: true },
     });
     if (!quote) refuse(QUOTE_GONE);
+    refuseUnlessLiveAccepted(quote, "be scheduled for delivery");
     if (!quote.depositPaidAt) refuse("Record the deposit before scheduling delivery.");
     if (quote.deliveryScheduledFor) refuse("Delivery is already scheduled.");
     // A financed quote is delivered once the finance house has approved it (dealFinanceRules.financeBlocksDelivery).
@@ -351,10 +370,11 @@ export async function scheduleDelivery(quoteId: string, formData: FormData) {
     // made in the same transaction — two Schedules at once (two clicks, two DAX Confirms) make one booking, one entry.
     await prisma.$transaction(async (tx) => {
       const updated = await tx.quote.updateMany({
-        where: { id: quoteId, tenantId, deliveryScheduledFor: null, deliveredAt: null },
+        // Still live and accepted at the moment of booking — a cancellation meanwhile books nothing.
+        where: { id: quoteId, tenantId, deliveryScheduledFor: null, deliveredAt: null, ...LIVE_ACCEPTED },
         data: { deliveryScheduledFor: when },
       });
-      if (updated.count !== 1) refuse("Delivery is already scheduled.");
+      if (updated.count !== 1) refuse("Delivery is already scheduled, or the quote changed meanwhile — refresh the board.");
       await tx.activity.create({
         data: {
           type: "todo",

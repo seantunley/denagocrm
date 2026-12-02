@@ -33,6 +33,18 @@ test("every reader follows the switch — the deposit action, the board, the ass
   assert.match(src("src/lib/assistantStuckLookup.ts"), /invoiceStep: deliveries \? await actingInvoiceStepOn\(\) : true/);
 });
 
+test("money and a delivery date only for a live, accepted quote — checked, and again under the lock (review of #1247)", () => {
+  const actions = src("src/app/actions/fulfilment.ts");
+  const deposit = actions.slice(actions.indexOf("export async function markDepositPaid"), actions.indexOf("export async function correctDepositAmount"));
+  assert.equal(deposit.match(/refuseUnlessLiveAccepted\((quote|ledger\.quote), "take a deposit"\)/g)?.length, 2, "before staging the proof, and under the quote's lock");
+  assert.ok(deposit.indexOf("lockQuoteLedger(tx") < deposit.lastIndexOf("refuseUnlessLiveAccepted(ledger.quote"));
+  assert.match(deposit, /where: \{ id: quoteId, tenantId, \.\.\.LIVE_ACCEPTED \},\s*data: \{ depositPaidAt: new Date\(\)/);
+  const schedule = actions.slice(actions.indexOf("export async function scheduleDelivery"), actions.indexOf("export async function rescheduleDelivery"));
+  assert.match(schedule, /refuseUnlessLiveAccepted\(quote, "be scheduled for delivery"\)/);
+  assert.match(schedule, /deliveryScheduledFor: null, deliveredAt: null, \.\.\.LIVE_ACCEPTED \}/);
+  assert.match(actions, /const LIVE_ACCEPTED = \{ status: "accepted", deletedAt: null, supersededAt: null \} as const;/);
+});
+
 test("the setting is per workspace and the owner's — never the shared store", () => {
   const action = src("src/app/actions/deliveryInvoiceStep.ts");
   assert.match(action, /requireTenantOwner\(\)/);
