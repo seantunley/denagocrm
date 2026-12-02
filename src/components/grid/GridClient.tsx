@@ -186,8 +186,9 @@ export function GridSelectionProvider({
     setAnswer(null);
     setPreviewedSignature(null);
   };
-  const signature = selectionSignature(sel, q);
-  const previewed = previewCovers(previewedSignature, sel, q);
+  // With the count: "all 100" previewed is not "all 101" after a refresh (review of #1239).
+  const signature = selectionSignature(sel, q, total);
+  const previewed = previewCovers(previewedSignature, sel, q, total);
   const result = answer && answer.signature === signature ? answer.result : null;
   const count = selectedCount(sel, total);
   const pageAllOn = pageIds.length > 0 && pageIds.every((id) => sel.ids.includes(id));

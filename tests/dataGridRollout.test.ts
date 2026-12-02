@@ -162,7 +162,7 @@ test("the bulk button appears only after a preview of the SAME ticks, and says w
   // A preview records WHICH selection it covered — taken when it was asked, not when it answers (review of #1239).
   assert.match(client, /const asked = signature;\n    const askedFor = request\(\);/);
   assert.match(client, /setPreviewedSignature\(next\.error \? null : asked\);/);
-  assert.match(client, /const previewed = previewCovers\(previewedSignature, sel, q\);/);
+  assert.match(client, /const previewed = previewCovers\(previewedSignature, sel, q, total\);/);
   assert.match(client, /const result = answer && answer\.signature === signature \? answer\.result : null;/, "a stale answer isn't shown");
   assert.match(client, /\{bulk && chosen && previewed && \(/);
   assert.match(client, /\{bulk\.label\} “\{chosen\.label\}” to \{scope\}/);
@@ -177,17 +177,32 @@ test("a slow preview answered after the ticks changed never unlocks the bulk act
   const B: GridSelection = { ids: ["b1"], allMatching: false };
   let ticks = A;
   let previewed: string | null = null;
-  const asked = selectionSignature(ticks, ""); // Preview pressed on A …
+  const asked = selectionSignature(ticks, "", 50); // Preview pressed on A …
   ticks = B; previewed = null; // … ticks change to B while it's in flight (setSel clears it) …
   previewed = asked; // … then A's answer lands and records A.
-  assert.equal(previewCovers(previewed, ticks, ""), false, "B was never previewed: no bulk button");
-  assert.equal(previewCovers(previewed, A, ""), true, "it covers exactly A");
+  assert.equal(previewCovers(previewed, ticks, "", 50), false, "B was never previewed: no bulk button");
+  assert.equal(previewCovers(previewed, A, "", 50), true, "it covers exactly A");
   ticks = EMPTY_SELECTION; // Clear
-  assert.equal(previewCovers(previewed, ticks, ""), false, "Clear: nothing is covered");
+  assert.equal(previewCovers(previewed, ticks, "", 50), false, "Clear: nothing is covered");
   // Same rows, other order: the same selection. All-matching is bound to its search.
-  assert.equal(selectionSignature({ ids: ["a2", "a1"], allMatching: false }, ""), asked);
-  assert.notEqual(selectionSignature(selectAllMatching(), "smith"), selectionSignature(selectAllMatching(), "jones"));
-  assert.equal(previewCovers(null, A, ""), false);
+  assert.equal(selectionSignature({ ids: ["a2", "a1"], allMatching: false }, "", 50), asked);
+  assert.notEqual(selectionSignature(selectAllMatching(), "smith", 50), selectionSignature(selectAllMatching(), "jones", 50));
+  assert.equal(previewCovers(null, A, "", 50), false);
+});
+
+test("'all 100' previewed never runs as 'all 101' after a refresh with the same search (review of #1239)", () => {
+  // Preview all 100 matching; another contact arrives and the page refreshes with total=101 — same q, same provider.
+  const all = selectAllMatching();
+  const previewed = selectionSignature(all, "smith", 100);
+  assert.equal(previewCovers(previewed, all, "smith", 100), true, "what was previewed");
+  assert.equal(previewCovers(previewed, all, "smith", 101), false, "the new count needs a new preview");
+  // Ticked ids don't depend on the count: a refresh that only changes the total doesn't drop their preview.
+  const ids: GridSelection = { ids: ["a1"], allMatching: false };
+  assert.equal(previewCovers(selectionSignature(ids, "", 100), ids, "", 101), true);
+  // The provider passes the count it was given.
+  const client = src("src/components/grid/GridClient.tsx");
+  assert.match(client, /const signature = selectionSignature\(sel, q, total\);/);
+  assert.match(client, /const previewed = previewCovers\(previewedSignature, sel, q, total\);/);
 });
 
 test("contacts offer the bulk tag only to people who may edit contacts, with this workspace's tags", () => {
