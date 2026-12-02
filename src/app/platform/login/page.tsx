@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { Building2, KeyRound, ShieldAlert } from "lucide-react";
 import { platformLogin, platformVerifyTotp, type PlatformLoginState } from "./actions";
+import { lockoutMessage } from "@/lib/lockoutMessage";
 
 /**
  * Platform-console login. A separate surface from the CRM's /login: it
@@ -77,7 +78,7 @@ export default function PlatformLoginPage() {
               className="flex items-start gap-2 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-300"
             >
               <ShieldAlert className="mt-px size-3.5 shrink-0" />
-              {state.error}
+              {lockoutMessage(state.error, state.unlockAt)}
             </p>
           )}
 

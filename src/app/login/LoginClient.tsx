@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useActionState, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowRight, Eye, EyeOff, Fingerprint, LoaderCircle, LockKeyhole, ShieldCheck } from "lucide-react";
 import { APP_VERSION } from "@/lib/version";
+import { lockoutMessage } from "@/lib/lockoutMessage";
 import PasskeyLoginButton, { usePasskeySignIn } from "@/components/PasskeyLoginButton";
 import {
   dropSignInNote,
@@ -200,7 +201,7 @@ function LoginInner({ brand }: { brand: LoginBrand }) {
                 say whether the account exists. */}
             {state?.error && (
               <div role="alert" id="login-error" className="rounded-xl border border-red-400/15 bg-red-400/8 px-3 py-2.5 text-sm text-red-300">
-                <p>{state.error}</p>
+                <p>{lockoutMessage(state.error, state.unlockAt)}</p>
                 <p className="mt-2 flex flex-wrap gap-2">
                   {passkey.supported && (
                     <button type="button" onClick={passkey.signIn} className={errorAction}>
@@ -386,6 +387,9 @@ function ForgotPasswordStep({ brand, onBack }: { brand: LoginBrand; onBack: () =
           <h1 className="text-3xl font-semibold tracking-[-0.04em] text-white">Check your email.</h1>
           <p className="mt-3 max-w-sm text-sm leading-6 text-slate-400">
             If {email} has an account, a 6-digit code is on its way. It expires in 15 minutes.
+          </p>
+          <p className="mt-2 max-w-sm text-sm leading-6 text-slate-400">
+            No email after a few minutes? Ask your workspace owner to reset your password under Settings → Access.
           </p>
           <form action={resetAction} className={`mt-8 space-y-4 ${error ? "animate-shake" : ""}`}>
             <input type="hidden" name="email" value={email} />

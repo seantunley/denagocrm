@@ -29,15 +29,21 @@ const stubs: Record<string, unknown> = {
       return { ok: true };
     },
   },
-  "./errorLog": { logError: async () => {} },
+  "./errorLog": { logError: async () => { logged.push(currentTenantScope()?.tenantId ?? null); } },
+  "./settings": {
+    getWorkspaceSetting: async (tenantId: string, key: string) => settings.get(`${tenantId}:${key}`) ?? null,
+    putWorkspaceSetting: async (tenantId: string, key: string, value: string) => { settings.set(`${tenantId}:${key}`, value); },
+  },
 };
+const settings = new Map<string, string>();
+const logged: (string | null)[] = [];
 const loader = Module as unknown as { _load: (r: string, p: unknown, m: boolean) => unknown };
 const realLoad = loader._load;
 loader._load = function (this: unknown, request: string, parent: unknown, isMain: boolean) {
   if (request in stubs) return stubs[request];
   return realLoad.call(this, request, parent, isMain);
 };
-const { accountMailTenantId, sendAccountEmail, inAccountWorkspace } = require("../src/lib/accountEmail") as typeof import("../src/lib/accountEmail");
+const { accountMailTenantId, sendAccountEmail, inAccountWorkspace, accountMailFailedAt } = require("../src/lib/accountEmail") as typeof import("../src/lib/accountEmail");
 
 test("account mail goes as the person's own workspace when it has mail, else as the platform — never with no scope", async () => {
   assert.equal(currentTenantScope(), undefined, "called the way the login page calls it: no request scope");
@@ -54,6 +60,20 @@ test("account mail goes as the person's own workspace when it has mail, else as 
 test("a failed send is reported, never thrown — the reset step still answers", async () => {
   failNext = true;
   assert.equal(await sendAccountEmail("kristina", { to: "k@example.com", subject: "s", text: "t" }), false);
+});
+
+test("a workspace's own mail failing is shown to ITS owner and never retried through another workspace's mail", async () => {
+  sent.length = 0;
+  logged.length = 0;
+  failNext = true;
+  assert.equal(await sendAccountEmail("ana", { to: "a@example.com", subject: "s", text: "t" }), false);
+  assert.deepEqual(sent, [], "no second attempt — not through Denago's mail, not through anyone's");
+  assert.deepEqual(logged, ["t_withmail"], "logged in the person's own workspace, so it shows in their Error Log");
+  assert.ok(await accountMailFailedAt("t_withmail"), "Settings → Access will warn this workspace's owner");
+  assert.equal(await accountMailFailedAt("tenant_denago_cpt"), null, "and nobody else");
+
+  assert.equal(await sendAccountEmail("ana", { to: "a@example.com", subject: "s", text: "t" }), true);
+  assert.equal(await accountMailFailedAt("t_withmail"), null, "the next email that goes clears the warning");
 });
 
 test("the audit entry is written in the person's own workspace", async () => {

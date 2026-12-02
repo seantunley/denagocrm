@@ -18,6 +18,7 @@ import {
 } from "@/app/actions/accessControl";
 import { resetTeamMemberPassword, revokeUserSessions, setUserDisabled } from "@/app/actions/security";
 import { formatDateTime } from "@/lib/format";
+import { accountMailFailedAt } from "@/lib/accountEmail";
 import ModalTrigger from "@/components/Modal";
 import { AddUserForm } from "@/components/TeamForms";
 import OwnerUserControls from "@/components/OwnerUserControls";
@@ -140,6 +141,9 @@ export default async function AccessSettingsPage() {
     (role) => roleAvailable(role.id, enabledModules) || userRoles.some((ur) => ur.roleId === role.id),
   );
 
+  // Reset codes and sign-in codes to this team that could not be emailed (accountEmail.ts).
+  const accountMailFailed = canManageSecurity && activeTenantId ? await accountMailFailedAt(activeTenantId) : null;
+
   const membersFor = (teamId: string) => members.filter((member) => member.teamId === teamId);
   const rolePermissionSet = new Set(rolePermissions.map((item) => `${item.roleId}:${item.permissionKey}`));
   const userRoleSet = new Set(userRoles.map((item) => `${item.userId}:${item.roleId}`));
@@ -162,6 +166,12 @@ export default async function AccessSettingsPage() {
             <div>
               <h2 className="font-semibold">User security</h2>
               <p className="text-xs text-muted-foreground mt-1">Disabling a user or revoking sessions takes effect on their next request.</p>
+              {accountMailFailed && (
+                <p role="alert" className="mt-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  Password reset and sign-in code emails to your team couldn&apos;t be sent (last failed {formatDateTime(accountMailFailed)}).
+                  Check your email settings under Settings → Integrations. Until then, use Reset password below to give someone a new password.
+                </p>
+              )}
             </div>
             {/* Adding people lived only on the old Settings "Team" tab, which the menu no longer links to. */}
             <ModalTrigger label={<><Plus className="size-4" />Add a team member</>} title="Add a team member" buttonClass="btn-primary btn-sm inline-flex items-center gap-1.5">

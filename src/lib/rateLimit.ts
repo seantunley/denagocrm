@@ -134,6 +134,12 @@ export const PASSKEY_POLICY: RateLimitPolicy = {
   blockMs: 15 * 60 * 1000,
 };
 
+/** When the LAST of these blocks ends (ISO), for "try again at 16:52". Undefined when none is blocked. */
+export function unlockAt(...results: RateLimitResult[]): string | undefined {
+  const seconds = Math.max(0, ...results.filter((r) => !r.allowed).map((r) => r.retryAfterSeconds));
+  return seconds > 0 ? new Date(Date.now() + seconds * 1000).toISOString() : undefined;
+}
+
 function retryAfter(blockedUntil: Date | null, now: Date): number {
   if (!blockedUntil) return 0;
   return Math.max(0, Math.ceil((blockedUntil.getTime() - now.getTime()) / 1000));
