@@ -474,6 +474,12 @@ jobs:
       - name: Isolation -- purchase orders keep their workspace; the deal file lists every signature request
         run: npm run test:supplier-orders
 
+      # Review of #1248, enforcement on: waiting on stock by hand and from a purchase order; a date set by hand over
+      # the order wins and keeps the order's; "Stock's in" refused while the order still holds the deal; "Use the
+      # order's date" goes back to it; receiving ends the wait; the delivery date never moves; another workspace refused.
+      - name: Deliveries -- waiting on stock, by hand and from a purchase order
+        run: npm run test:stock-wait
+
       - name: Run two-tenant end-to-end CRM isolation suite
         # Ordinary CRM flows run as two different tenants through the REAL scoped
         # client under the restricted role -- the regression guard for real-flow

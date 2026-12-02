@@ -3,9 +3,9 @@ import { Ship } from "lucide-react";
 import { SaveForm, SaveButton } from "@/components/SaveForm";
 import ModalTrigger from "@/components/Modal";
 import { formatDate } from "@/lib/format";
-import { markWaitingOnStock, stockIsIn } from "@/app/actions/stockWait";
+import { markWaitingOnStock, stockIsIn, useOrderStockDate } from "@/app/actions/stockWait";
 import { scheduleDelivery } from "@/app/actions/fulfilment";
-import { deliveryAtRisk, earliestDelivery, etaPassed, type StockWait } from "@/lib/stockWait";
+import { deliveryAtRisk, earliestDelivery, etaPassed, type OrderWait, type StockWait } from "@/lib/stockWait";
 
 /**
  * Waiting on stock on the Deliveries board (lib/stockWait.ts). A collapsed strip above the columns, so a paid deal
@@ -53,6 +53,9 @@ export function WaitingOnStockStrip({ rows, todayStart, prepDays, suppliers, can
                 <span className="text-muted-foreground">{[row.wait.supplier, row.wait.reference && `order ${row.wait.reference}`].filter(Boolean).join(" · ")}</span>
               )}
               {!row.wait.byHand && <span className="text-muted-foreground/80">from the purchase order — ends when it is received</span>}
+              {row.wait.byHand && row.wait.order && (
+                <span className="text-muted-foreground/80">your date — the order says {row.wait.order.eta ? formatDate(row.wait.order.eta) : "no date"}</span>
+              )}
               {canManage && (
                 <span className="ml-auto flex items-center gap-3">
                   <ModalTrigger label="Book delivery" title={`Book delivery — Q-${row.number}`} buttonClass="text-primary hover:underline">
@@ -66,14 +69,7 @@ export function WaitingOnStockStrip({ rows, todayStart, prepDays, suppliers, can
                       <SaveButton className="btn-primary btn-sm">Schedule delivery</SaveButton>
                     </SaveForm>
                   </ModalTrigger>
-                  {row.wait.byHand && (
-                    <>
-                      <StockWaitForm quoteId={row.id} number={row.number} wait={row.wait} suppliers={suppliers} label="Change" />
-                      <SaveForm success="Stock is in" resetOnSuccess={false} action={stockIsIn.bind(null, row.id)}>
-                        <SaveButton className="btn-secondary btn-sm">Stock&apos;s in</SaveButton>
-                      </SaveForm>
-                    </>
-                  )}
+                  <StockWaitActions quoteId={row.id} number={row.number} wait={row.wait} suppliers={suppliers} />
                 </span>
               )}
             </li>
@@ -104,44 +100,78 @@ export function StockChip({ wait, scheduledFor, todayStart }: { wait: StockWait 
   );
 }
 
-/** On a card: mark it waiting on stock; or, while it waits by hand, change the date or say the stock's in. */
-export function StockWaitCardActions({ quoteId, number, wait, suppliers }: {
+/**
+ * What can be done about a deal's stock (review of #1248):
+ *   - not waiting:             mark it waiting on stock;
+ *   - from a purchase order:   set your own date over the order's (the order's is kept and shown);
+ *   - by hand, over an order:  change it, or go back to the order's date — never "Stock's in": the order still holds it;
+ *   - by hand only:            change it, or Stock's in.
+ */
+export function StockWaitActions({ quoteId, number, wait, suppliers, small = false }: {
   quoteId: string;
   number: number;
   wait: StockWait | undefined;
   suppliers: { id: string; name: string }[] | null;
+  small?: boolean;
 }) {
-  if (wait && !wait.byHand) return null; // from a purchase order: it ends when the order is received
+  const link = small ? "text-[11px] text-primary hover:underline" : "text-xs text-primary hover:underline";
+  const label = !wait ? "Waiting on stock" : wait.byHand ? "Change stock date" : "Set your own date";
   return (
-    <div className="mt-1.5 flex items-center gap-3">
-      <StockWaitForm quoteId={quoteId} number={number} wait={wait} suppliers={suppliers} label={wait ? "Change stock date" : "Waiting on stock"} />
-      {wait && (
-        <SaveForm success="Stock is in" resetOnSuccess={false} action={stockIsIn.bind(null, quoteId)}>
-          <SaveButton className="text-[11px] text-primary hover:underline">Stock&apos;s in</SaveButton>
+    <span className="flex flex-wrap items-center gap-3">
+      <StockWaitForm quoteId={quoteId} number={number} wait={wait?.byHand ? wait : undefined} order={wait?.order ?? null} suppliers={suppliers} label={label} linkClass={link} />
+      {wait?.byHand && wait.order && (
+        <SaveForm success="Back to the purchase order's date" resetOnSuccess={false} action={useOrderStockDate.bind(null, quoteId)}>
+          <SaveButton className={link}>Use the order&apos;s date{wait.order.eta ? ` (${formatDate(wait.order.eta)})` : ""}</SaveButton>
         </SaveForm>
       )}
+      {wait?.byHand && !wait.order && (
+        <SaveForm success="Stock is in" resetOnSuccess={false} action={stockIsIn.bind(null, quoteId)}>
+          <SaveButton className={link}>Stock&apos;s in</SaveButton>
+        </SaveForm>
+      )}
+    </span>
+  );
+}
+
+/** On a card. */
+export function StockWaitCardActions(props: { quoteId: string; number: number; wait: StockWait | undefined; suppliers: { id: string; name: string }[] | null }) {
+  return (
+    <div className="mt-1.5">
+      <StockWaitActions {...props} small />
     </div>
   );
 }
 
 /** Set "waiting on stock", or change its date. The supplier is a dropdown when the Suppliers module is on. */
-export function StockWaitForm({ quoteId, number, wait, suppliers, label = "Waiting on stock" }: {
+export function StockWaitForm({ quoteId, number, wait, order = null, suppliers, label = "Waiting on stock", linkClass = "text-[11px] text-primary hover:underline" }: {
   quoteId: string;
   number: number;
+  /** The by-hand wait being changed, if any. */
   wait?: StockWait;
+  /** What a purchase order says — shown, and kept, under a date set by hand. */
+  order?: OrderWait | null;
   suppliers: { id: string; name: string }[] | null;
   label?: string;
+  linkClass?: string;
 }) {
-  const current = suppliers?.find((s) => s.name === wait?.supplier)?.id ?? "";
+  const current = suppliers?.find((s) => s.name === (wait?.supplier ?? order?.supplier))?.id ?? "";
   return (
-    <ModalTrigger label={label} title={`Waiting on stock — Q-${number}`} buttonClass="text-[11px] text-primary hover:underline">
+    <ModalTrigger label={label} title={`Waiting on stock — Q-${number}`} buttonClass={linkClass}>
       <SaveForm success="Saved" resetOnSuccess={false} action={markWaitingOnStock.bind(null, quoteId)} className="space-y-3">
-        <p className="text-xs text-muted-foreground">
-          The deal stays on the board, in &ldquo;Waiting on stock&rdquo; once its deposit is in, until you press Stock&apos;s in.
-        </p>
+        {order ? (
+          <p className="text-xs text-muted-foreground">
+            Purchase order {order.reference ?? "(no number)"}{order.supplier ? ` from ${order.supplier}` : ""} says{" "}
+            {order.eta ? formatDate(order.eta) : "no date"}. The date you set here is used instead — the order&apos;s is kept,
+            and &ldquo;Use the order&apos;s date&rdquo; goes back to it. The wait ends when the order is received in Stock.
+          </p>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            The deal stays on the board, in &ldquo;Waiting on stock&rdquo; once its deposit is in, until you press Stock&apos;s in.
+          </p>
+        )}
         <div>
           <label className="label">Expected date</label>
-          <input type="date" name="expectedAt" className="input" defaultValue={dateInput(wait?.eta ?? null)} />
+          <input type="date" name="expectedAt" className="input" defaultValue={dateInput(wait?.eta ?? order?.eta ?? null)} />
           <p className="mt-1 text-xs text-muted-foreground">Leave empty if the supplier hasn&apos;t given one.</p>
         </div>
         <div>
@@ -152,12 +182,12 @@ export function StockWaitForm({ quoteId, number, wait, suppliers, label = "Waiti
               {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           ) : (
-            <input name="supplier" className="input" maxLength={120} defaultValue={wait?.supplier ?? ""} />
+            <input name="supplier" className="input" maxLength={120} defaultValue={wait?.supplier ?? order?.supplier ?? ""} />
           )}
         </div>
         <div>
           <label className="label">Their order number</label>
-          <input name="reference" className="input" maxLength={80} defaultValue={wait?.reference ?? ""} />
+          <input name="reference" className="input" maxLength={80} defaultValue={wait?.reference ?? order?.reference ?? ""} />
         </div>
         <SaveButton className="btn-primary btn-sm">Save</SaveButton>
       </SaveForm>

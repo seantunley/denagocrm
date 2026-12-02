@@ -240,6 +240,8 @@ export default async function DeliveriesPage() {
   };
 
   const count = (key: Col) => quotes.filter((quote) => colOf(quote) === key && !onStrip(quote)).length;
+  // The phone's queue: everything in progress except what the strip holds.
+  const queue = quotes.filter((quote) => !onStrip(quote));
   const quoteTotal = (quote: (typeof quotes)[number]) =>
     quotePricing(quote.items, quote.fees, {
       taxInclusive: quote.taxInclusive,
@@ -262,16 +264,19 @@ export default async function DeliveriesPage() {
           { label: "Ready / scheduled", value: count("schedule") + count("deliver") },
         ]} />
         <WaitingOnStockStrip rows={stripRows} todayStart={todayStart} prepDays={prepDays} suppliers={stockSuppliers} canManage={canManage} />
-        <MobileSection title="Handover queue" detail={`${quotes.length} vehicle${quotes.length === 1 ? "" : "s"}`}>
-          {quotes.length === 0 ? (
-            <div className="rounded-2xl border border-border bg-card py-10 text-center text-sm text-muted-foreground">No handovers in progress.</div>
+        {/* Waiting on stock is in the strip above, not here as well (review of #1248) — the desktop columns' rule. */}
+        <MobileSection title="Handover queue" detail={`${queue.length} vehicle${queue.length === 1 ? "" : "s"}`}>
+          {queue.length === 0 ? (
+            <div className="rounded-2xl border border-border bg-card py-10 text-center text-sm text-muted-foreground">
+              {stripRows.length ? "Nothing else in progress — the rest are waiting on stock." : "No handovers in progress."}
+            </div>
           ) : (
             <div className="space-y-2.5">
-              {quotes.map((quote) => {
+              {queue.map((quote) => {
                 const model = quote.lead?.product?.name ?? quote.items[0]?.description ?? "Vehicle";
                 const who = quoteBillTo(quote, fleetsById.get(quote.fleetId ?? "") ?? null).name || "Customer";
                 const stageKey = colOf(quote);
-                const stage = onStrip(quote) ? { title: "Waiting on stock" } : columns.find((column) => column.key === stageKey);
+                const stage = columns.find((column) => column.key === stageKey);
                 const photos = photoCount(quote.id);
                 const checklist = checklistByQuote.get(quote.id);
                 const handover = checklist ? deliveryHandoverReadiness(checklist.templates, checklist.runs) : null;

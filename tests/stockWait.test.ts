@@ -14,16 +14,23 @@ const order = (expectedAt: Date | null, reference = "PO-7") => ({ purchaseOrder:
 test("by hand: the date, supplier and order number as typed; no date is allowed", () => {
   assert.equal(stockWait(none), null, "nothing marked, nothing incoming: not waiting");
   const w = stockWait({ ...none, stockWaitingSince: d("2026-12-01"), stockExpectedAt: d("2027-01-14"), stockSupplier: "Club Car", stockReference: "CC-991" });
-  assert.deepEqual(w, { eta: d("2027-01-14"), supplier: "Club Car", reference: "CC-991", byHand: true });
+  assert.deepEqual(w, { eta: d("2027-01-14"), supplier: "Club Car", reference: "CC-991", byHand: true, order: null });
   assert.equal(stockWait({ ...none, stockWaitingSince: d("2026-12-01") })?.eta, null);
   assert.equal(stockWait({ ...none, deliveredAt: d("2026-12-01"), stockWaitingSince: d("2026-11-01") }), null, "delivered: over");
 });
 
 test("from a purchase order: its expected date — the LAST unit's, and unknown if any unit has none", () => {
-  assert.deepEqual(stockWait(none, [order(d("2027-01-10"))]), { eta: d("2027-01-10"), supplier: "Club Car", reference: "PO-7", byHand: false });
+  const fromOrder = { eta: d("2027-01-10"), supplier: "Club Car", reference: "PO-7" };
+  assert.deepEqual(stockWait(none, [order(d("2027-01-10"))]), { ...fromOrder, byHand: false, order: fromOrder });
   assert.equal(stockWait(none, [order(d("2027-01-10")), order(d("2027-02-03"), "PO-8")])?.eta?.toISOString(), d("2027-02-03").toISOString());
   assert.equal(stockWait(none, [order(d("2027-01-10")), order(null)])?.eta, null);
-  assert.equal(stockWait({ ...none, stockWaitingSince: d("2026-12-01"), stockExpectedAt: d("2027-03-01") }, [order(d("2027-01-10"))])?.byHand, true, "by hand wins — it is what someone said");
+});
+
+test("a date by hand over an order: yours wins, and the order's is KEPT (review of #1248)", () => {
+  const w = stockWait({ ...none, stockWaitingSince: d("2026-12-01"), stockExpectedAt: d("2027-03-01") }, [order(d("2027-01-10"))]);
+  assert.equal(w?.byHand, true, "by hand wins — it is what someone was told");
+  assert.equal(w?.eta?.toISOString(), d("2027-03-01").toISOString());
+  assert.deepEqual(w?.order, { eta: d("2027-01-10"), supplier: "Club Car", reference: "PO-7" }, "so it can go back to the order's, and Stock's in isn't offered");
 });
 
 test("the delivery date is suggested, never moved; a booking the stock would miss is flagged", () => {
@@ -56,7 +63,7 @@ test("why is it stuck: waiting on stock says so, and a booking the stock will mi
     invoicedAt: d("2026-11-02"), depositPaidAt: d("2026-11-05"), deliveryScheduledFor: null, deliveredAt: null,
   };
   const why = (o: Partial<StuckQuote>) => stuckReasons({ ...base, quote: { ...q, ...o } }).map((r) => r.why);
-  const wait = (eta: Date | null) => ({ eta, supplier: "Club Car", reference: null, byHand: true });
+  const wait = (eta: Date | null) => ({ eta, supplier: "Club Car", reference: null, byHand: true, order: null });
   assert.deepEqual(why({ stock: wait(d("2027-01-14")) }), ["The deposit on Q-1042 was paid on 2026-11-05; it is waiting on stock, due 2027-01-14 (Club Car)"]);
   assert.deepEqual(why({ stock: wait(d("2026-11-20")) }), ["The deposit on Q-1042 was paid on 2026-11-05; its stock was due 2026-11-20 and still isn't in (Club Car)"]);
   assert.deepEqual(why({ stock: wait(d("2027-01-20")), deliveryScheduledFor: d("2027-01-15") }), ["Delivery of Q-1042 is booked for 2027-01-15 but its stock is only due 2027-01-20"]);
@@ -71,11 +78,27 @@ test("the board: waiting deals leave the columns for the strip, and the counts a
   assert.match(board, /const cards = onBoard\.filter\(\(quote\) => colOf\(quote\) === column\.key && !onStrip\(quote\)\);/);
   assert.match(board, /const count = \(key: Col\) => quotes\.filter\(\(quote\) => colOf\(quote\) === key && !onStrip\(quote\)\)\.length;/);
   assert.equal(board.match(/<WaitingOnStockStrip /g)?.length, 2, "desktop and phone");
+  // The phone's queue leaves out what the strip holds, and counts what it shows (review of #1248).
+  assert.match(board, /const queue = quotes\.filter\(\(quote\) => !onStrip\(quote\)\);/);
+  assert.match(board, /\{queue\.length === 0 \?/);
+  assert.match(board, /\{queue\.map\(\(quote\) => \{/);
+  assert.doesNotMatch(board, /\{quotes\.map\(\(quote\) => \{/, "no list of every quote, strip deals included");
+});
+
+test("the buttons: Stock's in only with no order holding it; over an order, go back to the order's date", () => {
+  const ui = src("src/components/deliveries/StockWait.tsx");
+  assert.match(ui, /\{wait\?\.byHand && wait\.order && \(\s*<SaveForm[^>]*action=\{useOrderStockDate\.bind\(null, quoteId\)\}/);
+  assert.match(ui, /\{wait\?\.byHand && !wait\.order && \(\s*<SaveForm[^>]*action=\{stockIsIn\.bind\(null, quoteId\)\}/);
+  assert.match(ui, /const label = !wait \? "Waiting on stock" : wait\.byHand \? "Change stock date" : "Set your own date";/, "an order's date can be overridden");
+  assert.match(ui, /<StockWaitActions quoteId=\{row\.id\}/, "the strip uses the same actions as the cards");
+  const actions = src("src/app/actions/stockWait.ts");
+  assert.match(actions, /if \(mode === "stock_in" && order\) \{\s*refuse\(/, "Stock's in refuses while an order holds the deal");
+  assert.match(actions, /if \(mode === "order_date" && !order\) refuse\(/);
 });
 
 test("the actions: deliveries.manage on a quote they may open, this workspace's supplier only, the owner's prep days", () => {
   const actions = src("src/app/actions/stockWait.ts");
-  assert.equal(actions.match(/requireQuoteAccess\(quoteId, "deliveries\.manage"\)/g)?.length, 2);
+  assert.equal(actions.match(/requireQuoteAccess\(quoteId, "deliveries\.manage"\)/g)?.length, 2, "mark, and the shared clear");
   assert.match(actions, /prisma\.vendor\.findFirst\(\{ where: \{ id: vendorId, tenantId, deletedAt: null \}/);
   assert.match(actions, /requireTenantOwner\(\);[\s\S]*putWorkspaceSetting\(tenantId, PREP_DAYS_KEY, String\(days\)\)/);
   assert.doesNotMatch(actions, /deliveryScheduledFor:/, "never moves a delivery date");
