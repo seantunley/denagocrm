@@ -362,6 +362,27 @@ test("a rejected sign-in shows the server's own reply, never the password or use
   assert.ok(!echoed.message.includes("dXNlckBleGFtcGxlLmNvbTpodW50ZXIy"));
 });
 
+// Review of #1243: a short password's encoding is under any length rule — "hunter2" is "aHVudGVyMg==", 12 characters,
+// and reversible. Every encoded form an AUTH exchange carries is removed, checked on the FINAL message.
+test("a server echoing an encoded credential back never shows it — however short", () => {
+  const input = { ...SMTP_INPUT, user: "dave@fourbuy.example", pass: "hunter2" };
+  const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64");
+  const forms = {
+    "AUTH LOGIN password": b64("hunter2"), // aHVudGVyMg==
+    "…unpadded": b64("hunter2").replace(/=+$/, ""), // aHVudGVyMg
+    "AUTH LOGIN username": b64(input.user),
+    "AUTH PLAIN payload": b64(`\0${input.user}\0hunter2`),
+    "AUTH PLAIN with authzid": b64(`${input.user}\0${input.user}\0hunter2`),
+  };
+  for (const [what, encoded] of Object.entries(forms)) {
+    const result = classifySmtpError({ code: "EAUTH", responseCode: 535, response: `535 rejected ${encoded} here` }, input);
+    assert.ok(!result.message.includes(encoded), `${what} (${encoded}) must not reach the message: ${result.message}`);
+    assert.match(result.message, /The server said: "535 rejected … here"/, what);
+  }
+  // A password too short to protect (under 4) stays readable prose — nothing meaningful to hide.
+  assert.ok(classifySmtpError({ code: "EAUTH", response: "535 no" }, { ...input, pass: "x" }).message.includes('"535 no"'));
+});
+
 test("a timeout names the likelier cause: 465 without encryption, or the server blocking the CRM", () => {
   const plain465 = classifySmtpError({ code: "ETIMEDOUT" }, { ...SMTP_INPUT, port: 465, secure: false });
   assert.match(plain465.message, /port 465 expects an encrypted connection/);

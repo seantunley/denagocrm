@@ -199,9 +199,34 @@ type ErrorShape = { code?: unknown; responseCode?: unknown; message?: unknown; c
  */
 function serverSaid(e: ErrorShape, input: SmtpProbeInput): string {
   let line = typeof e.response === "string" ? e.response.split(/\r?\n/)[0].trim() : "";
-  for (const value of [input.pass, input.user]) if (value) line = line.split(value).join("…");
+  // The credentials exactly as an SMTP AUTH exchange carries them — encoded first, then in the clear. A server that
+  // echoes an AUTH value back must not hand a reversible password to the screen (review of #1243: "hunter2" is
+  // "aHVudGVyMg==", 12 characters, under any length rule). Longest first, so a whole payload goes before its parts.
+  const known = [...smtpCredentialForms(input), input.pass, input.user]
+    .filter((v): v is string => Boolean(v))
+    .sort((a, b) => b.length - a.length);
+  for (const value of known) line = line.split(value).join("…");
+  // Backstop for anything else token-shaped — not the guarantee.
   line = line.replace(/[A-Za-z0-9+/=]{24,}/g, "…").slice(0, 160);
   return line ? ` The server said: "${line}".` : "";
+}
+
+/**
+ * The username and password as SMTP AUTH sends them: each base64-encoded (AUTH LOGIN), and the AUTH PLAIN payloads
+ * ("\0user\0pass", "user\0user\0pass") — padded and unpadded. Removed from the server's reply, and from the whole
+ * failure message as known secrets.
+ */
+export function smtpCredentialForms(input: Pick<SmtpProbeInput, "user" | "pass">): string[] {
+  const user = input.user ?? "";
+  const pass = input.pass ?? "";
+  const forms = new Set<string>();
+  for (const raw of [pass, user, `\0${user}\0${pass}`, `${user}\0${user}\0${pass}`]) {
+    if (!raw.replace(/\0/g, "")) continue;
+    const encoded = Buffer.from(raw, "utf8").toString("base64");
+    forms.add(encoded);
+    forms.add(encoded.replace(/=+$/, ""));
+  }
+  return [...forms].filter((f) => f.length >= 4);
 }
 
 /**
@@ -216,7 +241,8 @@ export function classifySmtpError(err: unknown, input: SmtpProbeInput): ProbeFai
   const code = typeof e.code === "string" ? e.code : "";
   const responseCode = typeof e.responseCode === "number" ? e.responseCode : 0;
   const raw = typeof e.message === "string" ? e.message : "";
-  const secrets = [input.pass];
+  // The password, and every encoded form an AUTH exchange carries — the final scrub of the whole message.
+  const secrets = [input.pass, ...smtpCredentialForms(input)];
   const where = `${input.host}:${input.port}`;
 
   // Authentication rejected — 535/534/538 are the SMTP auth-failure family.
