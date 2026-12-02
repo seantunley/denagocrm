@@ -88,6 +88,19 @@ export function ShowcaseProps({ block }: { block: ShowcaseBlock }) {
         </div>
         <BandImage value={block.bgImage} onChange={(bgImage) => set({ bgImage })} />
         <label className="mt-2 flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={block.showLogo} onChange={(e) => set({ showLogo: e.target.checked })} /> Show logo</label>
+        {block.showLogo && (
+          <div className="mt-2">
+            <span className="mb-1 block text-xs font-medium text-slate-500">Logo size</span>
+            <select className={inp} value={block.logoSize ?? "standard"} onChange={(e) => set({ logoSize: e.target.value as "standard" | "large" | "xlarge" })}>
+              <option value="standard">Standard</option>
+              <option value="large">Large</option>
+              <option value="xlarge">Extra large</option>
+            </select>
+            {block.logoSize === "xlarge" && block.style !== "classic" && block.tagline.trim() && (
+              <p className="mt-1 text-xs text-slate-500">With a tagline the logo stops at Large, so both fit in the band.</p>
+            )}
+          </div>
+        )}
       </>);
     }
     case "infoStrip": {

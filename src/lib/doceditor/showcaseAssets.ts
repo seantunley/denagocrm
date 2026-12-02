@@ -1,6 +1,7 @@
 /**
  * Built-in background photos for the showcase quotation's header and footer
- * bands (Cape Town, Unsplash License — see public/branding/quote/CREDITS.txt).
+ * bands — neutral hazy mountain ridges, no recognisable place, because every
+ * workspace starts with them (Unsplash License — see public/branding/quote/CREDITS.txt).
  *
  * A template refers to them by merge token — `{{asset.showcaseHeader}}` — so
  * that the bytes are resolved where they can be:
@@ -12,8 +13,8 @@
  * An uploaded band photo replaces the token with its own data URL.
  */
 export const SHOWCASE_BAND_ASSETS = {
-  "asset.showcaseHeader": "/branding/quote/header-table-mountain-panorama.jpg",
-  "asset.showcaseFooter": "/branding/quote/footer-table-mountain-skyline.jpg",
+  "asset.showcaseHeader": "/branding/quote/header-layered-ridges.jpg",
+  "asset.showcaseFooter": "/branding/quote/footer-dusk-ridges.jpg",
 } as const;
 
 export const SHOWCASE_HEADER_IMAGE = "{{asset.showcaseHeader}}";
