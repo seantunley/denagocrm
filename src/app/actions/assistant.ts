@@ -862,7 +862,7 @@ export async function runAssistantAction(
           contactId: quoteContactId,
           leadId: card.leadId ?? null,
           ...(builtFees.fees.length ? { fees: builtFees.fees.map((fee) => ({ label: String(fee.label).trim(), kind: fee.delivery ? "delivery" as const : "fee" as const, amountCents: fee.amountCents })) } : {}),
-          validUntil: editorDefaults(defaults).validUntil,
+          validUntil: editorDefaults(defaults, "", true).validUntil, // only the date is read here
           terms: defaults.terms,
           intent: "draft",
           // ITS PDF, TO THEIR LINKED WHATSAPP — recorded by the save itself, in the

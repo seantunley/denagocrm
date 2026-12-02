@@ -76,12 +76,14 @@ export async function quoteWordingSettings(): Promise<WordingSettings> {
  * The same defaults, shaped for the quote editor (a date input wants yyyy-mm-dd). `businessName`: the name the
  * printed quote carries (Company Profile), shown at the top of the editor's preview.
  */
-export function editorDefaults(defaults: QuoteFromLeadDefaults, businessName = "") {
+export function editorDefaults(defaults: QuoteFromLeadDefaults, businessName: string, invoiceStep: boolean) {
   return {
     validUntil: calendarDateIn(defaults.validUntil, defaults.regional.timeZone),
     terms: defaults.terms,
     regional: defaults.regional,
     businessName,
+    /** The workspace's invoice step (deliveryInvoiceStep.ts) — off: no "Print invoice" in the editor. */
+    invoiceStep,
   };
 }
 

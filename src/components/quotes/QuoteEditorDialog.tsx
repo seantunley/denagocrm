@@ -167,6 +167,8 @@ export type QuoteEditorDefaults = {
   regional: Regional;
   /** The workspace's business name (Company Profile), as the printed quote shows it. */
   businessName: string;
+  /** The workspace's invoice step (deliveryInvoiceStep.ts) — off: it invoices outside the CRM, no "Print invoice". */
+  invoiceStep: boolean;
 };
 
 type DraftLine = {
@@ -1537,7 +1539,7 @@ export function QuoteEditorDialog({
                           }}
                         />
                       )}
-                      {savedQuote && quotePrintLinks({ id: savedQuote.id, status: currentStatus }).map((link) => (
+                      {savedQuote && quotePrintLinks({ id: savedQuote.id, status: currentStatus }, defaults.invoiceStep).map((link) => (
                         <Button key={link.href} asChild variant="outline"><a href={link.href} target="_blank" rel="noreferrer"><Printer />{link.label}</a></Button>
                       ))}
                       {/*

@@ -55,6 +55,7 @@ import { contactName, formatDate, formatDateTime, formatZAR } from "@/lib/format
 import { payableTotalCents } from "@/lib/pricing";
 import { getAccessibleContactIds, getAccessibleQuoteIds } from "@/lib/permissions";
 import { quotePrintLinks } from "@/lib/quotePrintLinks";
+import { actingInvoiceStepOn } from "@/lib/deliveryInvoiceStep";
 import { isModuleEnabled } from "@/lib/modules/enabled";
 import { dealFinanceHouses, loadLeadFinances, loadUnattachedFinances } from "@/lib/dealFinance";
 import { financeStatusShort, financeTone } from "@/lib/dealFinanceRules";
@@ -218,6 +219,8 @@ export default async function LeadDetailPage({
   const attribution = leadAttribution(lead.raw);
   const fromAd = isAdClick(attribution);
   const canPrintQuote = (quoteId: string) => printableQuoteIds === null || printableQuoteIds.includes(quoteId);
+  // Off = this workspace invoices outside the CRM: no "Print invoice" on its quotes (deliveryInvoiceStep.ts).
+  const invoiceStep = await actingInvoiceStepOn();
 
   const visibleQuotes = lead.quotes.filter((quote) => canPrintQuote(quote.id));
   const latestQuote = visibleQuotes.find((quote) => !quote.supersededAt);
@@ -644,7 +647,7 @@ export default async function LeadDetailPage({
                               {canPrintQuote(q.id) && (
                                 <Link href={`/deals/${q.id}`} className="text-xs font-medium text-primary hover:underline">{labels.deal.one} workspace</Link>
                               )}
-                              {!q.supersededAt && canPrintQuote(q.id) && quotePrintLinks(q).map((link) => (
+                              {!q.supersededAt && canPrintQuote(q.id) && quotePrintLinks(q, invoiceStep).map((link) => (
                                 <a key={link.href} href={link.href} target="_blank" rel="noreferrer" className="text-xs text-orange-400 hover:underline">
                                   {link.label}
                                 </a>

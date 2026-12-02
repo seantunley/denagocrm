@@ -294,9 +294,9 @@ test("the quote email renders from the quote's tenant's template and brand only"
 /* ── #13 Print invoice / sales agreement ──────────────────────────────────── */
 
 test("invoice and agreement links appear only for accepted quotes", () => {
-  assert.deepEqual(quotePrintLinks({ id: "q1", status: "draft" }), []);
-  assert.deepEqual(quotePrintLinks({ id: "q1", status: "sent" }), []);
-  assert.deepEqual(quotePrintLinks({ id: "q1", status: "accepted" }).map((l) => l.href), [
+  assert.deepEqual(quotePrintLinks({ id: "q1", status: "draft" }, true), []);
+  assert.deepEqual(quotePrintLinks({ id: "q1", status: "sent" }, true), []);
+  assert.deepEqual(quotePrintLinks({ id: "q1", status: "accepted" }, true).map((l) => l.href), [
     "/quotes/q1/invoice",
     "/quotes/q1/agreement",
   ]);
@@ -325,20 +325,20 @@ test("print buttons use the same gate as the print routes", () => {
   assert.match(quotes, /prisma\.quote\.findMany\(\{\s*where,/);
   assert.match(shipped("src/lib/quoteListQuery.ts"), /getAccessibleQuoteIds\(user\)/);
   assert.match(shipped("src/lib/quoteList.ts"), /input\.accessibleIds \? \[\{ id: \{ in: input\.accessibleIds \} \}\]/);
-  assert.match(quotes, /quotePrintLinks\(quote\)/);
+  assert.match(quotes, /quotePrintLinks\(quote, invoiceStep\)/);
 
   const deliveries = shipped("src/app/(app)/deliveries/page.tsx");
   assert.match(deliveries, /getAccessibleQuoteIds\(user\)/);
   assert.match(deliveries, /id: \{ in: quoteIds \}/);
-  assert.match(deliveries, /quotePrintLinks\(quote\)/);
+  assert.match(deliveries, /quotePrintLinks\(quote, invoiceStep\)/);
 
   const lead = shipped("src/app/(app)/leads/[id]/page.tsx");
   assert.match(lead, /const printableQuoteIds = await getAccessibleQuoteIds\(user\)/);
-  assert.match(lead, /canPrintQuote\(q\.id\) && quotePrintLinks\(q\)/);
+  assert.match(lead, /canPrintQuote\(q\.id\) && quotePrintLinks\(q, invoiceStep\)/);
 
   // The editor only ever holds a quote quoteEditorRecord (or the list) let in.
   const editorRecord = body(shipped("src/app/actions/quotes.ts"), "quoteEditorRecord");
   assert.match(editorRecord, /hasAnyPermission\(user, "quotes\.view_all", "quotes\.view_owned"\)/);
   assert.match(editorRecord, /canAccessQuote\(user, id\)/);
-  assert.match(shipped("src/components/quotes/QuoteEditorDialog.tsx"), /quotePrintLinks\(\{ id: savedQuote\.id, status: currentStatus \}\)/);
+  assert.match(shipped("src/components/quotes/QuoteEditorDialog.tsx"), /quotePrintLinks\(\{ id: savedQuote\.id, status: currentStatus \}, defaults\.invoiceStep\)/);
 });
