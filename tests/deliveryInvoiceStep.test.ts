@@ -42,7 +42,8 @@ test("money and a delivery date only for a live, accepted quote — checked, and
   const schedule = actions.slice(actions.indexOf("export async function scheduleDelivery"), actions.indexOf("export async function rescheduleDelivery"));
   assert.match(schedule, /refuseUnlessLiveAccepted\(quote, "be scheduled for delivery"\)/);
   assert.match(schedule, /deliveryScheduledFor: null, deliveredAt: null, \.\.\.LIVE_ACCEPTED \}/);
-  assert.match(actions, /const LIVE_ACCEPTED = \{ status: "accepted", deletedAt: null, supersededAt: null \} as const;/);
+  assert.match(actions, /import \{ LIVE_ACCEPTED, refuseUnlessLiveAccepted \} from "@\/lib\/quoteLive";/);
+  assert.match(src("src/lib/quoteLive.ts"), /export const LIVE_ACCEPTED = \{ status: "accepted", deletedAt: null, supersededAt: null \} as const;/);
 });
 
 test("the setting is per workspace and the owner's — never the shared store", () => {

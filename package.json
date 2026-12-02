@@ -46,6 +46,7 @@
     "test:invoice-workspace": "tsx --tsconfig tsconfig.harness.json scripts/test-invoice-workspace.ts",
     "test:stamp-every-mode": "tsx --tsconfig tsconfig.harness.json scripts/test-stamp-every-mode.ts",
     "test:supplier-orders": "tsx --tsconfig tsconfig.harness.json scripts/test-supplier-orders.ts",
+    "test:stock-wait": "tsx --tsconfig tsconfig.harness.json scripts/test-stock-wait.ts",
     "eval:dax-tasks": "tsx --tsconfig tsconfig.harness.json scripts/eval-dax-tasks.ts",
     "test:signing-upgrade": "tsx --tsconfig tsconfig.scripts.json scripts/test-signing-upgrade.ts",
     "test:tenant-guard": "tsx --tsconfig tsconfig.scripts.json scripts/test-tenant-guard.ts",

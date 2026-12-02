@@ -13,6 +13,8 @@ import { DAY, CANDIDATES, ToolOutput, User, dateKey, refused } from "../lookupKi
 import { nameOfContact } from "./schedule";
 import { deliveryStage } from "../../daxBriefRules";
 import { actingInvoiceStepOn } from "../../deliveryInvoiceStep";
+import { stockWaitsFor } from "../../stockWaitLoader";
+import { deliveryAtRisk, etaPassed } from "../../stockWait";
 
 /**
  * Signed deals on their way to the customer, in the deliveries board's own
@@ -38,6 +40,7 @@ export async function deliveries(user: User, raw: z.infer<typeof deliveryArgs>):
     take: CANDIDATES,
     select: {
       id: true, number: true, invoicedAt: true, depositPaidAt: true, depositPaidCents: true, deliveryScheduledFor: true, deliveredAt: true,
+      leadId: true, stockWaitingSince: true, stockExpectedAt: true, stockSupplier: true, stockReference: true,
       taxInclusive: true, currency: true, depositType: true, depositValue: true, items: true, fees: true,
       contact: { select: { firstName: true, lastName: true } },
       lead: { select: { id: true, name: true } },
@@ -46,7 +49,19 @@ export async function deliveries(user: User, raw: z.infer<typeof deliveryArgs>):
   const today = new Date(`${johannesburgDateKey(new Date())}T00:00:00+02:00`);
   // The board's own rule (deliveries/page.tsx colOf), with this workspace's invoice step.
   const invoiceStep = await actingInvoiceStepOn();
-  const stageOf = (q: (typeof quotes)[number]) => deliveryStage(q, today, invoiceStep);
+  // Waiting on stock (stockWait.ts): paid, the stock not in — the board's collapsed strip.
+  const waits = await stockWaitsFor(quotes);
+  const stageOf = (q: (typeof quotes)[number]) => {
+    const stage = deliveryStage(q, today, invoiceStep);
+    return stage === "to_schedule" && waits.has(q.id) ? "waiting_on_stock" : stage;
+  };
+  const stockLine = (q: (typeof quotes)[number]) => {
+    const wait = waits.get(q.id);
+    if (!wait) return null;
+    const due = wait.eta ? `due ${dateKey(wait.eta)}${etaPassed(wait, today) ? " — that date has passed" : ""}` : "no date from the supplier yet";
+    const risk = deliveryAtRisk(wait, q.deliveryScheduledFor) ? " — AFTER the booked delivery date" : "";
+    return `waiting on stock, ${due}${risk}${wait.supplier ? ` (${wait.supplier}${wait.reference ? `, order ${wait.reference}` : ""})` : ""}`;
+  };
   const wanted = args.stage && !recent ? args.stage : null;
   const matching = quotes
     .map((q) => ({ q, stage: stageOf(q) }))
@@ -66,6 +81,7 @@ export async function deliveries(user: User, raw: z.infer<typeof deliveryArgs>):
       total: formatZAR(payableTotalCents(q), withCurrency(moneyFmt, q.currency)),
       invoiced: q.invoicedAt ? dateKey(q.invoicedAt) : invoiceStep ? "no" : "not tracked (this workspace invoices outside the CRM)",
       deposit: q.depositPaidAt ? `paid ${dateKey(q.depositPaidAt)}${q.depositPaidCents ? ` (${formatZAR(q.depositPaidCents, withCurrency(moneyFmt, q.currency))})` : ""}` : "not paid",
+      stock: stockLine(q),
       deliveryDate: q.deliveryScheduledFor ? dateKey(q.deliveryScheduledFor) : null,
       delivered: q.deliveredAt ? dateKey(q.deliveredAt) : null,
     })),

@@ -54,6 +54,9 @@ import { saveRegions } from "@/app/actions/regions";
 import { DEAL_BUILTINS, DEAL_FILE_CHECKLIST_KEY, isSupplierOnlyType, parseDealFileConfig } from "@/lib/dealFile";
 import { actingInvoiceStepOn } from "@/lib/deliveryInvoiceStep";
 import { saveInvoiceStep } from "@/app/actions/deliveryInvoiceStep";
+import { savePrepDays } from "@/app/actions/stockWait";
+import { prepDaysFor } from "@/lib/stockWaitLoader";
+import { PREP_DAY_CHOICES } from "@/lib/stockWait";
 import { decryptValue } from "@/lib/settings";
 import { PUSH_KINDS } from "@/lib/push";
 import Link from "next/link";
@@ -167,6 +170,7 @@ export default async function SettingsPage({
     }
   };
   const invoiceStep = tab === "quotes" ? await actingInvoiceStepOn() : true;
+  const prepDays = tab === "quotes" ? await prepDaysFor(signatureTenantId) : 0;
   const documentTypes = parseDocumentTypes(setting(DOCUMENT_TYPES_KEY));
   const dealFileConfig = parseDealFileConfig(setting(DEAL_FILE_CHECKLIST_KEY));
   const regional = regionalFrom(
@@ -877,6 +881,25 @@ export default async function SettingsPage({
                   <select name="invoiceStep" className="input w-72" defaultValue={invoiceStep ? "on" : "off"}>
                     <option value="on">On — invoice, then the deposit</option>
                     <option value="off">Off — straight to the deposit</option>
+                  </select>
+                  <SaveButton className="btn-primary">Save</SaveButton>
+                </SaveForm>
+              </Row>
+            )}
+            {automotiveOn && (
+              <Row
+                title="Delivery prep days"
+                status={<span className="badge bg-muted text-muted-foreground">{prepDays} day{prepDays === 1 ? "" : "s"}</span>}
+                action="Edit"
+              >
+                <p className="text-xs text-muted-foreground mb-4">
+                  For a deal waiting on stock: the days between the stock arriving and the earliest sensible delivery
+                  (PDI, cleaning, branding). Booking a delivery from &ldquo;Waiting on stock&rdquo; suggests that day — you can
+                  still choose any date.
+                </p>
+                <SaveForm success="Prep days saved" resetOnSuccess={false} action={savePrepDays} className="space-y-4 max-w-xl">
+                  <select name="prepDays" className="input w-40" defaultValue={String(prepDays)}>
+                    {PREP_DAY_CHOICES.map((d) => <option key={d} value={d}>{d} day{d === 1 ? "" : "s"}</option>)}
                   </select>
                   <SaveButton className="btn-primary">Save</SaveButton>
                 </SaveForm>
