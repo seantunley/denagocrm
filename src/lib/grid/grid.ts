@@ -186,6 +186,19 @@ export const selectAllMatching = (): GridSelection => ({ ids: [], allMatching: t
 
 export const selectedCount = (sel: GridSelection, total: number) => (sel.allMatching ? total : sel.ids.length);
 
+/**
+ * Exactly which rows a selection means, as one string — order-free, and with the search when it is "all matching".
+ * A preview is recorded against this; the bulk button shows only while the CURRENT selection has the same one
+ * (review of #1239: a slow preview of A, answered after the ticks moved to B, must not unlock the action for B).
+ */
+export function selectionSignature(sel: GridSelection, q: string): string {
+  return sel.allMatching ? `all:${q}` : `ids:${[...sel.ids].sort().join(",")}`;
+}
+
+/** Was THIS selection previewed? Pure, so the stale-answer case is testable without a browser. */
+export const previewCovers = (previewedSignature: string | null, sel: GridSelection, q: string) =>
+  previewedSignature !== null && previewedSignature === selectionSignature(sel, q);
+
 /** The largest explicit id list the server will check in one go. */
 export const MAX_SELECTED_IDS = 500;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;

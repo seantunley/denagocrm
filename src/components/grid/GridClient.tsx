@@ -11,8 +11,10 @@ import {
   EMPTY_SELECTION,
   MAX_COLUMN_WIDTH,
   MIN_COLUMN_WIDTH,
+  previewCovers,
   selectAllMatching,
   selectedCount,
+  selectionSignature,
   togglePage,
   toggleRow,
   type GridColumnDef,
@@ -171,16 +173,22 @@ export function GridSelectionProvider({
   children: ReactNode;
 }) {
   const [sel, setSelState] = useState<GridSelection>(EMPTY_SELECTION);
-  const [result, setResult] = useState<ActionResult | null>(null);
-  // Set only by a successful preview of THIS selection; any change to the ticks clears it.
-  const [previewed, setPreviewed] = useState(false);
+  // A result carries the selection it answered for: one that arrives after the ticks moved is not shown.
+  const [answer, setAnswer] = useState<{ signature: string; result: ActionResult } | null>(null);
+  // WHICH selection a successful preview covered (selectionSignature) — not a yes/no. The bulk button shows only
+  // while the current ticks are that same selection, so a slow preview of A, answered after the ticks moved to B
+  // (or were cleared), never unlocks the action for B (review of #1239).
+  const [previewedSignature, setPreviewedSignature] = useState<string | null>(null);
   const [choice, setChoice] = useState("");
   const [pending, start] = useTransition();
   const setSel = (next: GridSelection) => {
     setSelState(next);
-    setResult(null);
-    setPreviewed(false);
+    setAnswer(null);
+    setPreviewedSignature(null);
   };
+  const signature = selectionSignature(sel, q);
+  const previewed = previewCovers(previewedSignature, sel, q);
+  const result = answer && answer.signature === signature ? answer.result : null;
   const count = selectedCount(sel, total);
   const pageAllOn = pageIds.length > 0 && pageIds.every((id) => sel.ids.includes(id));
   const name = (n: number) => `${n.toLocaleString("en")} ${n === 1 ? noun.one : noun.many}`;
@@ -188,19 +196,24 @@ export function GridSelectionProvider({
   const scope = sel.allMatching ? `all ${name(total)} matching` : `${name(count)} on this page`;
   const chosen = bulk?.choices.find((c) => c.value === choice);
 
-  const runPreview = () =>
+  const runPreview = () => {
+    // The selection as it is NOW, sent and recorded together — whatever the ticks are when the answer lands.
+    const asked = signature;
+    const askedFor = request();
     start(async () => {
-      const next = await preview(request());
-      setResult(next);
-      setPreviewed(!next.error);
+      const next = await preview(askedFor);
+      setAnswer({ signature: asked, result: next });
+      setPreviewedSignature(next.error ? null : asked);
     });
+  };
   // Runs only after a preview of the same ticks; the button then goes away, so one click is one run.
   const runBulk = () =>
     start(async () => {
-      if (!bulk || !chosen) return;
-      setPreviewed(false);
+      if (!bulk || !chosen || !previewed) return;
+      const ran = signature;
+      setPreviewedSignature(null);
       const next = await bulk.run(request(), chosen.value);
-      setResult(next);
+      setAnswer({ signature: ran, result: next });
       if (next.error) toast.error(next.error);
       else toast.success(next.success ?? "Done");
     });

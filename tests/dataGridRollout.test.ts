@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 
-import { MAX_BULK_ROWS, bulkResultText, gridOrderBy, parseSort, sortHref } from "../src/lib/grid/grid";
+import { EMPTY_SELECTION, MAX_BULK_ROWS, bulkResultText, gridOrderBy, parseSort, previewCovers, selectAllMatching, selectionSignature, sortHref, type GridSelection } from "../src/lib/grid/grid";
 import { QUOTE_COLUMNS, QUOTE_DEFAULT_SORT, QUOTE_SORTS } from "../src/lib/grid/quotesGrid";
 import { STOCK_COLUMNS, STOCK_DEFAULT_SORT } from "../src/lib/grid/stockGrid";
 
@@ -157,14 +157,37 @@ test("bulk Add tag: 'all matching' is rebuilt from the search alone, capped, and
 
 test("the bulk button appears only after a preview of the SAME ticks, and says what and how many", () => {
   const client = src("src/components/grid/GridClient.tsx");
-  // Any change to the ticks drops the preview.
-  assert.match(client, /const setSel = \(next: GridSelection\) => \{\n    setSelState\(next\);\n    setResult\(null\);\n    setPreviewed\(false\);\n  \};/);
-  assert.match(client, /setPreviewed\(!next\.error\);/);
+  // Any change to the ticks drops the preview and its answer.
+  assert.match(client, /const setSel = \(next: GridSelection\) => \{\n    setSelState\(next\);\n    setAnswer\(null\);\n    setPreviewedSignature\(null\);\n  \};/);
+  // A preview records WHICH selection it covered — taken when it was asked, not when it answers (review of #1239).
+  assert.match(client, /const asked = signature;\n    const askedFor = request\(\);/);
+  assert.match(client, /setPreviewedSignature\(next\.error \? null : asked\);/);
+  assert.match(client, /const previewed = previewCovers\(previewedSignature, sel, q\);/);
+  assert.match(client, /const result = answer && answer\.signature === signature \? answer\.result : null;/, "a stale answer isn't shown");
   assert.match(client, /\{bulk && chosen && previewed && \(/);
   assert.match(client, /\{bulk\.label\} “\{chosen\.label\}” to \{scope\}/);
   assert.match(client, /const scope = sel\.allMatching \? `all \$\{name\(total\)\} matching` : `\$\{name\(count\)\} on this page`;/);
-  // One click, one run: the button goes before the action is sent.
-  assert.match(client, /setPreviewed\(false\);\n      const next = await bulk\.run\(request\(\), chosen\.value\);/);
+  // One click, one run: re-checked, and the button goes before the action is sent.
+  assert.match(client, /if \(!bulk \|\| !chosen \|\| !previewed\) return;\n      const ran = signature;\n      setPreviewedSignature\(null\);\n      const next = await bulk\.run\(request\(\), chosen\.value\);/);
+});
+
+test("a slow preview answered after the ticks changed never unlocks the bulk action (review of #1239)", () => {
+  // The provider's own sequence, step by step, with the pure rule it uses.
+  const A: GridSelection = { ids: ["a1", "a2"], allMatching: false };
+  const B: GridSelection = { ids: ["b1"], allMatching: false };
+  let ticks = A;
+  let previewed: string | null = null;
+  const asked = selectionSignature(ticks, ""); // Preview pressed on A …
+  ticks = B; previewed = null; // … ticks change to B while it's in flight (setSel clears it) …
+  previewed = asked; // … then A's answer lands and records A.
+  assert.equal(previewCovers(previewed, ticks, ""), false, "B was never previewed: no bulk button");
+  assert.equal(previewCovers(previewed, A, ""), true, "it covers exactly A");
+  ticks = EMPTY_SELECTION; // Clear
+  assert.equal(previewCovers(previewed, ticks, ""), false, "Clear: nothing is covered");
+  // Same rows, other order: the same selection. All-matching is bound to its search.
+  assert.equal(selectionSignature({ ids: ["a2", "a1"], allMatching: false }, ""), asked);
+  assert.notEqual(selectionSignature(selectAllMatching(), "smith"), selectionSignature(selectAllMatching(), "jones"));
+  assert.equal(previewCovers(null, A, ""), false);
 });
 
 test("contacts offer the bulk tag only to people who may edit contacts, with this workspace's tags", () => {
