@@ -25,6 +25,7 @@ import { emitDeliveryScheduledJourneyEvent } from "@/lib/leadJourneyEvents";
 import { financeDeliveryRefusal } from "@/lib/dealFinance";
 import { paymentsComeFromXero } from "@/lib/xero";
 import { xeroOwnsPayments } from "@/lib/xeroInvoice";
+import { invoiceStepOn } from "@/lib/deliveryInvoiceStep";
 
 const MAX_FILE = 4 * 1024 * 1024;
 
@@ -142,7 +143,8 @@ export async function markDepositPaid(quoteId: string, formData: FormData) {
     const tenantId = await actingTenantId();
     const quote = await prisma.quote.findFirst({ where: { id: quoteId, tenantId } });
     if (!quote) refuse(QUOTE_GONE);
-    if (!quote.invoicedAt) refuse("Invoice this quote before recording a deposit.");
+    // Only where this workspace invoices on the board (deliveryInvoiceStep.ts) — the QUOTE's workspace.
+    if (!quote.invoicedAt && (await invoiceStepOn(quote.tenantId))) refuse("Invoice this quote before recording a deposit.");
     if (quote.depositPaidAt) refuse("The deposit is already recorded.");
     const paymentsFromXero = await paymentsComeFromXero(tenantId);
     // The deposit is in the QUOTE's currency (multicurrency module) — read and said in it.

@@ -2,6 +2,7 @@ import "server-only";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "./db";
+import { actingInvoiceStepOn } from "./deliveryInvoiceStep";
 import { logError } from "./errorLog";
 import { logAudit } from "./audit";
 import { codexRespond, isCodexConnected, type CodexResult } from "./codex";
@@ -1436,7 +1437,7 @@ export async function resolveActions(
           })
         : null;
       if (!quote || !(await canAccessQuote(user, quote.id))) { problems.push(`I can't find quote ${p.quote} among the ones you can open.`); continue; }
-      if (!quote.invoicedAt) { problems.push(`Q-${quote.number} isn't invoiced yet — money is recorded on it once it is invoiced, in the CRM.`); continue; }
+      if (!quote.invoicedAt && (await actingInvoiceStepOn())) { problems.push(`Q-${quote.number} isn't invoiced yet — money is recorded on it once it is invoiced, in the CRM.`); continue; }
       // The deposit is recorded on the deliveries board (Automotive); without it, everything is a payment on the statement.
       const deposit = !quote.depositPaidAt && (await isModuleEnabled("automotive"));
       if (deposit && !upload?.id) { problems.push(`Q-${quote.number}'s deposit is recorded with its proof of payment — send the proof (a screenshot or a PDF) and ask again.`); continue; }

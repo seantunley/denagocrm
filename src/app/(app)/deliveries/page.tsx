@@ -44,6 +44,7 @@ import { xeroOwnsPayments, xeroStatusLabel } from "@/lib/xeroInvoice";
 import { paymentsComeFromXero } from "@/lib/xero";
 import { isModuleEnabled } from "@/lib/modules/enabled";
 import { actingTenantId } from "@/lib/actingTenant";
+import { actingInvoiceStepOn } from "@/lib/deliveryInvoiceStep";
 import { getCompanyProfile } from "@/lib/companyProfile";
 import VendorDeliveries from "@/components/deliveries/VendorDeliveries";
 
@@ -105,8 +106,10 @@ export default async function DeliveriesPage() {
    * The prefetch was added with the guided delivery checklists (#562); the
    * helper had always been below it, and nothing before that had reached up.
    */
+  // Off = this workspace invoices outside the CRM: a card waits on its deposit only (deliveryInvoiceStep.ts).
+  const invoiceStep = await actingInvoiceStepOn();
   const colOf = (quote: (typeof quotes)[number]): Col =>
-    quote.deliveredAt ? "delivered" : !quote.invoicedAt || !quote.depositPaidAt ? "payment" : !quote.deliveryScheduledFor ? "schedule" : "deliver";
+    quote.deliveredAt ? "delivered" : (invoiceStep && !quote.invoicedAt) || !quote.depositPaidAt ? "payment" : !quote.deliveryScheduledFor ? "schedule" : "deliver";
 
   // Handed over since the 1st — the board's last column, so a delivery doesn't vanish the moment it's done.
   const monthStart = new Date();
@@ -380,7 +383,7 @@ export default async function DeliveriesPage() {
         }
         stats={[
           { label: "Active handovers", value: quotes.length, detail: formatZAR(Math.round(pipelineValue), moneyFmt), icon: Truck },
-          { label: "Awaiting payment", value: count("payment"), detail: "Invoice and deposit", icon: Wallet, tone: count("payment") ? "warning" : "default" },
+          { label: "Awaiting payment", value: count("payment"), detail: invoiceStep ? "Invoice and deposit" : "Deposit", icon: Wallet, tone: count("payment") ? "warning" : "default" },
           { label: "Ready to schedule", value: count("schedule"), detail: "Paid — needs a date", icon: CalendarClock, tone: "primary" },
           { label: "Scheduled", value: count("deliver"), detail: `${delivered.length} delivered this month`, icon: PackageCheck, tone: "success" },
         ]}
@@ -427,7 +430,9 @@ export default async function DeliveriesPage() {
                       {cards.length}
                     </span>
                   </div>
-                  <p className="mt-1 text-[11px] text-muted-foreground/80">{column.hint}</p>
+                  <p className="mt-1 text-[11px] text-muted-foreground/80">
+                    {column.key === "payment" && !invoiceStep ? "Record the deposit — invoicing is done outside the CRM (Settings → Quotes)" : column.hint}
+                  </p>
                 </header>
 
                 <div className="min-h-[8rem] space-y-3 bg-background/20 p-2.5">
@@ -468,12 +473,12 @@ export default async function DeliveriesPage() {
                             <span className={chip}><FileText className="size-2.5" /> Xero {quote.xeroInvoiceNumber ?? "invoice"} · {xeroStatusLabel(quote.xeroStatus)}</span>
                           ) : quote.invoicedAt || hasDoc(quote.id, "invoice") ? (
                             <span className={chip}><FileText className="size-2.5" /> Invoiced</span>
-                          ) : (
+                          ) : invoiceStep ? (
                             <span className={chip}><FileText className="size-2.5" /> Not invoiced</span>
-                          )}
+                          ) : null}
                           {quote.depositPaidAt ? (
                             <span className={chip}><Wallet className="size-2.5" /> Deposit{quote.depositPaidCents != null ? ` · ${formatZAR(quote.depositPaidCents, withCurrency(moneyFmt, quote.currency))}` : ""}</span>
-                          ) : quote.invoicedAt ? (
+                          ) : quote.invoicedAt || !invoiceStep ? (
                             <span className={chip}><Wallet className="size-2.5" /> Deposit due</span>
                           ) : null}
                           {photos > 0 && <span className={chip}>📷 {photos}</span>}
@@ -499,7 +504,7 @@ export default async function DeliveriesPage() {
                         {/* THE NEXT STEP — one per card. With Xero connected, sending the
                             invoice IS the invoice step, and Refresh brings the deposit back
                             from Xero; uploads stay for workspaces without Xero. */}
-                        {canManage && column.key === "payment" && !quote.invoicedAt && (
+                        {canManage && column.key === "payment" && !quote.invoicedAt && invoiceStep && (
                           xeroConnected && quote.invoiceNumber && !quote.xeroExcludedAt ? (
                             <XeroInvoiceControl quote={quote} crmTotalCents={total} />
                           ) : (
@@ -509,7 +514,7 @@ export default async function DeliveriesPage() {
                             </SaveForm>
                           )
                         )}
-                        {canManage && column.key === "payment" && quote.invoicedAt && (
+                        {canManage && column.key === "payment" && (quote.invoicedAt || !invoiceStep) && (
                           xeroConnected && quote.xeroInvoiceId ? (
                             <div>
                               <XeroInvoiceControl quote={quote} crmTotalCents={total} />

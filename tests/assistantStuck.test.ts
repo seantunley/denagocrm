@@ -114,6 +114,14 @@ test("AFTER SIGNING: the deliveries board's own rule — invoice, deposit, booki
   assert.deepEqual(stuckReasons({ ...base, status: "won", deliveries: false, quote: signed }), [], "no deliveries board: those dates are never kept, so they say nothing");
 });
 
+test("AFTER SIGNING, INVOICE STEP OFF: never 'not invoiced' — a signed deal waits on its deposit, from the day it was signed", () => {
+  const signed: StuckQuote = { ...quote, status: "accepted", signedAt: ago(10), openedAt: ago(12) };
+  const why = (q: Partial<StuckQuote>) => stuckReasons({ ...base, status: "won", invoiceStep: false, quote: { ...signed, ...q } }).map((r) => r.why);
+  assert.deepEqual(why({}), ["Q-1031 was signed on 2026-10-23 and the deposit hasn't been marked paid"]);
+  assert.deepEqual(why({ depositPaidAt: ago(5) }), ["The deposit on Q-1031 was paid on 2026-10-28 but delivery hasn't been booked"]);
+  assert.deepEqual(why({ invoicedAt: ago(8) }), ["Q-1031 was invoiced on 2026-10-25 and the deposit hasn't been marked paid"], "an invoice filed anyway is still named");
+});
+
 test("QUIET: the customer's silence after the Today queue's NO_CONTACT_DAYS — never while they wait on us, never on a won deal", () => {
   const quiet = (input: Partial<StuckInput>) => stuckReasons({ ...base, ...input }).filter((r) => r.kind === "customer_quiet").map((r) => r.why);
   assert.deepEqual(quiet({ lastIn: { at: ago(12), channel: "whatsapp" }, lastOut: { at: ago(9), channel: "whatsapp" }, lastContactAt: ago(9) }), ["Our last message (whatsapp, 2026-10-24) has had no reply — no contact for 9 days"]);

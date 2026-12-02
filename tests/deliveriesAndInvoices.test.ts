@@ -21,8 +21,8 @@ test("columns: what stands between the sale and the handover", () => {
   assert.match(board, /type Col = "payment" \| "schedule" \| "deliver" \| "delivered";/);
   assert.match(
     board,
-    /quote\.deliveredAt \? "delivered" : !quote\.invoicedAt \|\| !quote\.depositPaidAt \? "payment" : !quote\.deliveryScheduledFor \? "schedule" : "deliver"/,
-    "invoice and deposit are one 'Awaiting payment' step",
+    /quote\.deliveredAt \? "delivered" : \(invoiceStep && !quote\.invoicedAt\) \|\| !quote\.depositPaidAt \? "payment" : !quote\.deliveryScheduledFor \? "schedule" : "deliver"/,
+    "invoice and deposit are one 'Awaiting payment' step (the invoice only where the workspace invoices on the board)",
   );
   for (const title of ["Awaiting payment", "Ready to schedule", "Scheduled", "Delivered this month"]) assert.ok(board.includes(`title: "${title}"`), title);
   // Delivered this month: its own query, same access filter as the live board.
@@ -31,7 +31,7 @@ test("columns: what stands between the sale and the handover", () => {
 
 test("each desktop card: chips, ONE next step, the rest behind Details", () => {
   // With Xero connected, sending IS the invoice step; the upload form is the fallback.
-  assert.match(desktop, /column\.key === "payment" && !quote\.invoicedAt && \(\s*xeroConnected && quote\.invoiceNumber && !quote\.xeroExcludedAt \? \(\s*<XeroInvoiceControl/);
+  assert.match(desktop, /column\.key === "payment" && !quote\.invoicedAt && invoiceStep && \(\s*xeroConnected && quote\.invoiceNumber && !quote\.xeroExcludedAt \? \(\s*<XeroInvoiceControl/);
   assert.match(desktop, /\) : \(\s*<SaveForm success="Invoice recorded"[^>]*action=\{markInvoiced\.bind\(null, quote\.id\)\}/);
   // Deposit: from Xero by Refresh while payments come from Xero; by hand otherwise.
   assert.match(desktop, /\{xeroOwnsPayments\(quote, paymentsFromXero\) \? \(\s*<p[^>]*>Record the payment in Xero, then press Refresh — the first payment becomes the deposit\.<\/p>\s*\) : \(\s*<ModalTrigger label="Record the deposit by hand"/);

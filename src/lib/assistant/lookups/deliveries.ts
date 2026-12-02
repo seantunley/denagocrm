@@ -11,10 +11,13 @@ import { getAccessibleQuoteIds, hasAnyPermission } from "../../permissions";
 import { deliveryArgs } from "../../crmAssistantPlan";
 import { DAY, CANDIDATES, ToolOutput, User, dateKey, refused } from "../lookupKit";
 import { nameOfContact } from "./schedule";
+import { deliveryStage } from "../../daxBriefRules";
+import { actingInvoiceStepOn } from "../../deliveryInvoiceStep";
 
 /**
  * Signed deals on their way to the customer, in the deliveries board's own
- * stages (invoice → deposit → schedule → deliver), so DAX and the board agree.
+ * stages (invoice → deposit → schedule → deliver; no invoice step when the workspace switched it off), so the
+ * assistant and the board agree.
  */
 export async function deliveries(user: User, raw: z.infer<typeof deliveryArgs>): Promise<ToolOutput> {
   if (!(await hasAnyPermission(user, "deliveries.view", "deliveries.manage"))) return refused("deliveries");
@@ -41,13 +44,9 @@ export async function deliveries(user: User, raw: z.infer<typeof deliveryArgs>):
     },
   });
   const today = new Date(`${johannesburgDateKey(new Date())}T00:00:00+02:00`);
-  // The board's own rule (deliveries/page.tsx colOf).
-  const stageOf = (q: (typeof quotes)[number]) =>
-    q.deliveredAt ? "delivered"
-      : !q.invoicedAt ? "to_invoice"
-        : !q.depositPaidAt ? "awaiting_deposit"
-          : !q.deliveryScheduledFor ? "to_schedule"
-            : q.deliveryScheduledFor < today ? "overdue" : "scheduled";
+  // The board's own rule (deliveries/page.tsx colOf), with this workspace's invoice step.
+  const invoiceStep = await actingInvoiceStepOn();
+  const stageOf = (q: (typeof quotes)[number]) => deliveryStage(q, today, invoiceStep);
   const wanted = args.stage && !recent ? args.stage : null;
   const matching = quotes
     .map((q) => ({ q, stage: stageOf(q) }))
@@ -65,7 +64,7 @@ export async function deliveries(user: User, raw: z.infer<typeof deliveryArgs>):
       customer: customer(q),
       stage,
       total: formatZAR(payableTotalCents(q), withCurrency(moneyFmt, q.currency)),
-      invoiced: q.invoicedAt ? dateKey(q.invoicedAt) : "no",
+      invoiced: q.invoicedAt ? dateKey(q.invoicedAt) : invoiceStep ? "no" : "not tracked (this workspace invoices outside the CRM)",
       deposit: q.depositPaidAt ? `paid ${dateKey(q.depositPaidAt)}${q.depositPaidCents ? ` (${formatZAR(q.depositPaidCents, withCurrency(moneyFmt, q.currency))})` : ""}` : "not paid",
       deliveryDate: q.deliveryScheduledFor ? dateKey(q.deliveryScheduledFor) : null,
       delivered: q.deliveredAt ? dateKey(q.deliveredAt) : null,
