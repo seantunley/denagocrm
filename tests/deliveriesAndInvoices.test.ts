@@ -322,7 +322,10 @@ test("Invoices page: deposit, payments and the statement from each row — the d
   // Sean, 2026-11-11: "In the invoice page, can we have the option to record deposits, payments and get statements?"
   const page = src("src/app/(app)/invoices/page.tsx");
   assert.match(page, /<DealPayments quote=\{quote\} payments=\{own\} canRecord=\{canManage\} fromXero=\{fromXero\} statementHref=\{statementHref\} today=\{today\} moneyFmt=\{fmt\} \/>/);
-  assert.match(page, /canManage && !fromXero && !quote\.depositPaidAt && \(\s*quote\.invoicedAt \? \(\s*<SaveForm success="Deposit recorded"[^>]*action=\{markDepositPaid\.bind\(null, quote\.id\)\}/, "deposit by hand only once invoiced, behind deliveries.manage, and not when Xero owns it");
+  assert.match(page, /canManage && !fromXero && !quote\.depositPaidAt && \(\s*quote\.invoicedAt \|\| !invoiceStep \? \(\s*<SaveForm success="Deposit recorded"[^>]*action=\{markDepositPaid\.bind\(null, quote\.id\)\}/, "deposit by hand once invoiced (or with no invoice step), behind deliveries.manage, and not when Xero owns it");
+  // Review of #1247 (P2): the page's stage and the board's agree when the workspace invoices outside the CRM.
+  assert.match(page, /if \(\(invoiceStep && !quote\.invoicedAt\) \|\| !quote\.depositPaidAt\) return "Awaiting payment";/);
+  assert.match(page, /const invoiceStep = await invoiceStepOn\(tenantId\);/);
   assert.match(page, /const xeroDiffers = fromXero && quote\.xeroAmountPaidCents != null && quote\.xeroAmountPaidCents !== received;/, "the CRM says when its figure differs from Xero's");
   // The statement link only where this person can open it — the deal page's rule.
   assert.match(page, /billTo\.isFleet && quote\.fleetId\s*\? canSeeFleets \? `\/fleets\/\$\{quote\.fleetId\}\/statement\$\{currency\}` : null\s*: quote\.contactId && openableContacts\.has\(quote\.contactId\)/);
