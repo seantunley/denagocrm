@@ -32,4 +32,6 @@ test("the phone's My Work cards carry the desktop row's controls", () => {
   const mobile = page.slice(page.indexOf("mobile={"), page.indexOf("desktop={"));
   assert.match(mobile, /<WorkItemMenu itemKey=\{workKey\(item\)\} dismissable=\{item\.kind === "suggestion" && DISMISSABLE_SOURCES\.has\(item\.source\.type\)\} fingerprint=\{fingerprintOf\(item\)\} \/>/);
   assert.match(mobile, /item\.kind === "suggestion" && \(/, "the Suggested marker");
+  // #1233's evidence link, on the phone as on the desktop.
+  assert.match(mobile, /\{item\.evidence && \(\s*<Link href=\{item\.evidence\.href\}/);
 });

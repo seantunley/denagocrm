@@ -57,6 +57,43 @@ export async function myDoneToday(user: PermissionUser, now: Date): Promise<Done
   ].sort((a, b) => b.at.getTime() - a.at.getTime());
 }
 
+/**
+ * How suggestions land (brief §7: "measure … dismissal rates"): the items people in this workspace set aside in
+ * the last 30 days, by kind — each item ONCE, by its latest choice (one row per person per item; a later choice
+ * replaces the earlier one). Owner only, counts only — nobody's customer is named. Many dismissals of one kind says
+ * its rule is noisy. The kind comes from the item's saved reason, kept on snoozes and dismissals alike.
+ *
+ * ponytail: latest choice per item, not every click and not every suggestion shown — either needs an append-only
+ * log (a write per click / per page view). Add one if per-rule resolution rates are wanted.
+ */
+export async function suggestionFeedback(user: PermissionUser, now: Date) {
+  if (user.role !== "owner") return null;
+  const rows = await prisma.workDisposition.findMany({
+    where: { tenantId: await actingTenantId(), updatedAt: { gte: new Date(now.getTime() - 30 * DAY) } },
+    select: { itemKey: true, action: true, fingerprint: true },
+  });
+  const out = new Map<string, { kind: string; dismissed: number; snoozed: number }>();
+  for (const row of rows) {
+    // Stuck-deal suggestions carry a "stuck:" fingerprint; the rest are named by their source.
+    const kind = row.fingerprint?.startsWith("stuck:") ? "Stuck deals" : SOURCE_NAME[row.itemKey.split(":")[0]] ?? "Other";
+    const t = out.get(kind) ?? { kind, dismissed: 0, snoozed: 0 };
+    if (row.action === "dismissed") t.dismissed += 1;
+    else t.snoozed += 1;
+    out.set(kind, t);
+  }
+  return [...out.values()].sort((a, b) => b.dismissed - a.dismissed || b.snoozed - a.snoozed);
+}
+
+const SOURCE_NAME: Record<string, string> = {
+  lead: "Deals worth contacting",
+  quote: "Quotes waiting to be signed",
+  activity: "Planned tasks",
+  delivery: "Deliveries",
+  jobcard: "Job cards",
+  case: "Cases",
+  approval: "Approvals",
+};
+
 export type TeamRow = { id: string; name: string; overdue: number; today: number; cases: number; jobs: number };
 
 /**
