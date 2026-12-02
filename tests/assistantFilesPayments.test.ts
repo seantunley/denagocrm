@@ -94,7 +94,8 @@ test("payment card: deliveries.manage, an invoiced quote they may open, the depo
   const branch = lib.slice(lib.indexOf('if (p.type === "record_payment")'), lib.indexOf('if (p.type === "update_customer")'));
   assert.ok(branch.indexOf('hasPermission(user, "deliveries.manage")') < branch.indexOf("prisma.quote.findFirst"));
   assert.match(branch, /if \(!quote \|\| !\(await canAccessQuote\(user, quote\.id\)\)\)/);
-  assert.match(branch, /if \(!quote\.invoicedAt\)/);
+  // Invoiced first — unless this workspace invoices outside the CRM (deliveryInvoiceStep.ts).
+  assert.match(branch, /if \(!quote\.invoicedAt && \(await actingInvoiceStepOn\(\)\)\)/);
   assert.match(branch, /const deposit = !quote\.depositPaidAt && \(await isModuleEnabled\("automotive"\)\);/);
   assert.match(branch, /if \(deposit && !upload\?\.id\)/);
   assert.match(branch, /if \(p\.receivedOn > johannesburgDateKey\(new Date\(\)\)\)/);

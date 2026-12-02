@@ -73,7 +73,8 @@ test("every new lookup goes through the page's own visibility rule and module", 
   const deliveries = fn("deliveries");
   assert.match(deliveries, /hasAnyPermission\(user, "deliveries\.view", "deliveries\.manage"\)/);
   assert.match(deliveries, /getAccessibleQuoteIds\(user\)/);
-  assert.match(deliveries, /!q\.invoicedAt \? "to_invoice"\s*: !q\.depositPaidAt \? "awaiting_deposit"\s*: !q\.deliveryScheduledFor \? "to_schedule"/, "the board's own stage order");
+  // The board's own stage order — the shared rule (daxBriefRules.deliveryStage), with this workspace's invoice step.
+  assert.match(deliveries, /deliveryStage\(q, today, invoiceStep\)/, "the board's own stage order");
   const documents = fn("documents");
   assert.match(documents, /getAccessibleContactIds\(user\)/);
   assert.match(documents, /getAccessibleDocumentIds\(user\)/);
