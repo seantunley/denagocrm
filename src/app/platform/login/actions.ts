@@ -16,12 +16,15 @@ import {
   rateLimitKey,
   refundRateLimitAttempt,
   reserveRateLimitAttempt,
+  unlockAt,
 } from "@/lib/rateLimit";
 
 export type PlatformLoginState = {
   error?: string;
   /** The password was right and this account has an authenticator enrolled. */
   need2fa?: boolean;
+  /** When a lockout ends (ISO), shown in the viewer's own time zone. */
+  unlockAt?: string;
 };
 
 /**
@@ -55,7 +58,7 @@ export async function platformLogin(
       accountTry.allowed ? refundRateLimitAttempt(accountKey, LOGIN_POLICY) : null,
       ipTry.allowed ? refundRateLimitAttempt(ipKey, LOGIN_POLICY) : null,
     ]);
-    return { error: "Too many failed attempts. Try again later." };
+    return { error: "Too many failed attempts.", unlockAt: unlockAt(accountTry, ipTry) };
   }
 
   const admin = await basePrisma.platformAdmin.findUnique({ where: { email } });

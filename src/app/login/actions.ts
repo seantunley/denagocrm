@@ -24,6 +24,7 @@ import {
   refundRateLimitAttempt,
   registerRateLimitAttempt,
   reserveRateLimitAttempt,
+  unlockAt,
 } from "@/lib/rateLimit";
 
 /**
@@ -96,7 +97,15 @@ async function readPending(): Promise<{ uid: string; pwa: boolean } | null> {
   }
 }
 
-export type LoginState = { error?: string; need2fa?: boolean; methods?: string[]; /** The emailed code could not be sent. */ notice?: string };
+export type LoginState = {
+  error?: string;
+  need2fa?: boolean;
+  methods?: string[];
+  /** The emailed code could not be sent. */
+  notice?: string;
+  /** When a lockout ends (ISO). The page shows it in the viewer's own time zone. */
+  unlockAt?: string;
+};
 
 export async function login(
   _prev: LoginState | undefined,
@@ -123,7 +132,8 @@ export async function login(
       accountTry.allowed ? refundRateLimitAttempt(accountKey, LOGIN_POLICY) : null,
       ipTry.allowed ? refundRateLimitAttempt(ipKey, LOGIN_POLICY) : null,
     ]);
-    return { error: "Too many failed attempts. Try again later." };
+    // The unlock time says nothing about whether the account exists: the block is keyed on the typed email either way.
+    return { error: "Too many failed attempts.", unlockAt: unlockAt(accountTry, ipTry) };
   }
 
   const user = await basePrisma.user.findUnique({ where: { email } });
