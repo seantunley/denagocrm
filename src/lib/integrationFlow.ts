@@ -68,7 +68,7 @@ export const INTEGRATION_FLOWS: readonly IntegrationFlow[] = [
         id: "server",
         title: "Mail server",
         blurb:
-          "Where your mail is submitted. Your provider lists this as the SMTP or outgoing server — port 587 with encryption on suits almost every provider.",
+          "Where your mail is submitted. Your provider lists this as the SMTP or outgoing server. Port 587 with Encryption Off (STARTTLS — it still encrypts) suits almost every provider; port 465 needs Encryption On.",
         fieldKeys: ["SMTP_HOST", "SMTP_PORT", "SMTP_SECURE"],
       },
       {
@@ -114,7 +114,7 @@ export const INTEGRATION_FLOWS: readonly IntegrationFlow[] = [
         id: VERIFY_STEP_ID,
         title: "Test connection",
         blurb:
-          "We ask Meta to describe your number using this token, then check that your webhook is reachable. Nothing is saved unless the token works.",
+          "We ask Meta to describe your number using this token, check that your webhook is reachable, and check that Meta sends this number's incoming messages to this CRM's Meta app. If it doesn't, and this token is from that app, the test switches that on in your Meta account (as Meta's own signup does) and tells you. Nothing is saved unless the token works.",
         fieldKeys: [],
       },
     ],

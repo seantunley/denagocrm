@@ -1,6 +1,8 @@
 import "server-only";
 import { basePrisma } from "./db";
-import { resolveTenantCredential } from "./settings";
+import { getSetting, resolveTenantCredential } from "./settings";
+import { validateInSystemScope } from "./tenantScopeEntry";
+import type { ReceivingApp } from "./integrationProbe";
 
 /**
  * A WORKSPACE'S OWN META APP (Sean, 2026-11-21: "Each workspace will have its own").
@@ -36,4 +38,18 @@ export async function workspaceMetaApp(slug: string): Promise<WorkspaceMetaApp |
  */
 export function workspaceMetaCallbackUrl(origin: string, slug: string, hook: "meta" | "whatsapp" = "meta"): string {
   return `${origin.replace(/\/$/, "")}/api/webhooks/${hook}?workspace=${encodeURIComponent(slug)}`;
+}
+
+/**
+ * The Meta app whose WhatsApp deliveries reach this workspace — the same choice the WhatsApp door makes: the
+ * workspace's own app when it saved a secret (delivering to ?workspace=<slug>), otherwise the platform's. The
+ * connection test checks Meta against THIS app by its ID (integrationProbe.ts checkWhatsAppSubscription).
+ */
+export async function whatsappReceivingApp(tenantId: string, origin: string): Promise<ReceivingApp | null> {
+  const tenant = await basePrisma.tenant.findUnique({ where: { id: tenantId }, select: { slug: true } });
+  if (!tenant) return null;
+  const ownSecret = await resolveTenantCredential(tenantId, "META_OWN_APP_SECRET");
+  if (ownSecret) return { appId: null, appSecret: ownSecret, callbackUrl: workspaceMetaCallbackUrl(origin, tenant.slug, "whatsapp") };
+  const [appId, appSecret] = await validateInSystemScope(() => Promise.all([getSetting("META_APP_ID"), getSetting("META_APP_SECRET")]));
+  return { appId: appId || null, appSecret: appSecret || null, callbackUrl: `${origin.replace(/\/$/, "")}/api/webhooks/whatsapp` };
 }

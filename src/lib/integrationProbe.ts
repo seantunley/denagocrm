@@ -190,7 +190,44 @@ const defaultSmtpVerifier: SmtpVerifier = async (input) => {
   }
 };
 
-type ErrorShape = { code?: unknown; responseCode?: unknown; message?: unknown; command?: unknown };
+type ErrorShape = { code?: unknown; responseCode?: unknown; message?: unknown; command?: unknown; response?: unknown };
+
+/**
+ * The mail server's own reply line, for the person setting it up ("535 Incorrect authentication data" is not "535
+ * Too many failed logins from your address"). Cut short, and run through the same secret scrub as every message
+ * (`fail`), with the username taken out as well. Empty when the server sent nothing.
+ */
+function serverSaid(e: ErrorShape, input: SmtpProbeInput): string {
+  let line = typeof e.response === "string" ? e.response.split(/\r?\n/)[0].trim() : "";
+  // The credentials exactly as an SMTP AUTH exchange carries them — encoded first, then in the clear. A server that
+  // echoes an AUTH value back must not hand a reversible password to the screen (review of #1243: "hunter2" is
+  // "aHVudGVyMg==", 12 characters, under any length rule). Longest first, so a whole payload goes before its parts.
+  const known = [...smtpCredentialForms(input), input.pass, input.user]
+    .filter((v): v is string => Boolean(v))
+    .sort((a, b) => b.length - a.length);
+  for (const value of known) line = line.split(value).join("…");
+  // Backstop for anything else token-shaped — not the guarantee.
+  line = line.replace(/[A-Za-z0-9+/=]{24,}/g, "…").slice(0, 160);
+  return line ? ` The server said: "${line}".` : "";
+}
+
+/**
+ * The username and password as SMTP AUTH sends them: each base64-encoded (AUTH LOGIN), and the AUTH PLAIN payloads
+ * ("\0user\0pass", "user\0user\0pass") — padded and unpadded. Removed from the server's reply, and from the whole
+ * failure message as known secrets.
+ */
+export function smtpCredentialForms(input: Pick<SmtpProbeInput, "user" | "pass">): string[] {
+  const user = input.user ?? "";
+  const pass = input.pass ?? "";
+  const forms = new Set<string>();
+  for (const raw of [pass, user, `\0${user}\0${pass}`, `${user}\0${user}\0${pass}`]) {
+    if (!raw.replace(/\0/g, "")) continue;
+    const encoded = Buffer.from(raw, "utf8").toString("base64");
+    forms.add(encoded);
+    forms.add(encoded.replace(/=+$/, ""));
+  }
+  return [...forms].filter((f) => f.length >= 4);
+}
 
 /**
  * Maps a nodemailer/Node socket error onto a specific cause and the flow step
@@ -204,14 +241,15 @@ export function classifySmtpError(err: unknown, input: SmtpProbeInput): ProbeFai
   const code = typeof e.code === "string" ? e.code : "";
   const responseCode = typeof e.responseCode === "number" ? e.responseCode : 0;
   const raw = typeof e.message === "string" ? e.message : "";
-  const secrets = [input.pass];
+  // The password, and every encoded form an AUTH exchange carries — the final scrub of the whole message.
+  const secrets = [input.pass, ...smtpCredentialForms(input)];
   const where = `${input.host}:${input.port}`;
 
   // Authentication rejected — 535/534/538 are the SMTP auth-failure family.
   if (code === "EAUTH" || responseCode === 535 || responseCode === 534 || responseCode === 538) {
     return fail(
       "auth_failed",
-      `${where} accepted the connection but rejected the username and password. If this mailbox has two-factor authentication, it will need an app-specific password rather than the account password.`,
+      `${where} accepted the connection but rejected the username and password.${serverSaid(e, input)} The username is usually the full email address. If this mailbox has two-factor authentication, it needs an app-specific password. If the details are right, your mail server may be refusing sign-ins from this CRM's address (some hosts block sign-ins from abroad or from cloud servers, and cPanel's brute-force protection blocks an address after failed attempts) — your host can allow it.`,
       "credentials",
       secrets,
     );
@@ -231,7 +269,9 @@ export function classifySmtpError(err: unknown, input: SmtpProbeInput): ProbeFai
   if (code === "ETIMEDOUT" || code === "ECONNRESET" || /timed?\s*out/i.test(raw)) {
     return fail(
       "timeout",
-      `${where} didn't respond in time. That usually means a firewall is dropping traffic to that port rather than refusing it.`,
+      input.port === 465 && !input.secure
+        ? `${where} didn't respond: port 465 expects an encrypted connection from the first byte. Set Encryption to On for port 465, or use port 587 with Encryption Off.`
+        : `${where} didn't respond in time. Either a firewall drops traffic to that port, or the mail server has blocked this CRM's address — many do for a while after failed sign-ins. If an earlier test said the password was wrong, wait a few minutes, check the details and test once, or ask your host to allow this CRM.`,
       "server",
       secrets,
     );
@@ -332,6 +372,112 @@ async function defaultWebhookCheck(baseUrl: string, deps: { fetch?: FetchLike })
   }
 }
 
+/**
+ * Whether Meta will send this number's incoming messages to THIS CRM. A WhatsApp Business account delivers webhooks
+ * only to the apps subscribed to it (`/{waba}/subscribed_apps`), and each app only to its own callback URL. Any gap and
+ * the token, the number and our webhook all test fine while not one customer message arrives (Fourbuy, 2026-11-27:
+ * "Connected", then silence) — and "some app is subscribed" is not enough: it may be a previous provider's.
+ */
+export type SubscriptionCheck =
+  | { state: "subscribed"; subscribedNow: boolean }
+  | { state: "not_subscribed"; detail: string }
+  | { state: "unknown"; detail: string };
+
+/** The Meta app whose WhatsApp webhook reaches this workspace — resolved by the caller (metaWorkspaceApp.ts), never guessed here. */
+export type ReceivingApp = {
+  /** Null for a workspace's own app: it is then the token's own app, PROVEN by opening it with the secret saved here. */
+  appId: string | null;
+  appSecret: string | null;
+  /** Where that app must deliver WhatsApp events for them to reach this workspace. */
+  callbackUrl: string;
+};
+
+function sameCallback(actual: string, expected: string): boolean {
+  try {
+    const [a, e] = [new URL(actual), new URL(expected)];
+    const path = (u: URL) => u.pathname.replace(/\/$/, "");
+    return a.host.toLowerCase() === e.host.toLowerCase() && path(a) === path(e) && a.searchParams.get("workspace") === e.searchParams.get("workspace");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Proves three things, each by the app's stable ID — never a display name or a count:
+ *  1. the receiving app's WhatsApp webhook is active, points at this CRM's address, and carries "messages";
+ *  2. the account holding THIS number (of those the token manages — debug_token's granular scopes, asked with the
+ *     app's own token) lists that app;
+ *  3. if it doesn't, subscribes it — only reached when the token is that same app's — what embedded signup does
+ *     (whatsappConnect.ts) — and re-reads the list rather than trusting Meta's `success`.
+ * Anything it cannot prove comes back `unknown` or `not_subscribed`, never `subscribed`. Never reads or sends a
+ * message; changes nothing but the one account this number is on.
+ */
+export async function checkWhatsAppSubscription(input: WhatsAppProbeInput, app: ReceivingApp | null, doFetch: FetchLike): Promise<SubscriptionCheck> {
+  if (!app?.appSecret) return { state: "unknown", detail: "this CRM's Meta app secret isn't saved, so which app Meta sends to can't be checked" };
+  const call = async (method: "GET" | "POST", path: string, token = input.accessToken) => {
+    const res = await doFetch(`${GRAPH}/${path}`, { method, headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+    return { ok: res.ok, body: (await res.json().catch(() => null)) as Record<string, unknown> | null };
+  };
+  const rows = (body: Record<string, unknown> | null) => ((body?.data as Record<string, unknown>[] | undefined) ?? []);
+  const notSubscribed = (detail: string): SubscriptionCheck => ({ state: "not_subscribed", detail });
+  try {
+    // The app this token was issued for — `/app` is read with the token itself, no URL credential.
+    const own = await call("GET", "app?fields=id");
+    const tokenApp = own.ok && own.body?.id != null ? String(own.body.id) : null;
+    const appId = app.appId ?? tokenApp;
+    if (!appId || !tokenApp) return { state: "unknown", detail: "Meta didn't say which app this token belongs to" };
+    const fromOtherApp = "this token comes from a different Meta app than the one this CRM receives WhatsApp messages with. Use a System User token from that app and test again";
+    if (tokenApp !== appId) return { state: "unknown", detail: fromOtherApp };
+
+    // 1. The receiving app delivers WhatsApp messages HERE. Read with that app's own credentials.
+    const hooks = await call("GET", `${encodeURIComponent(appId)}/subscriptions`, `${appId}|${app.appSecret}`);
+    if (!hooks.ok) {
+      return {
+        state: "unknown",
+        detail: app.appId
+          ? "Meta wouldn't show this CRM's Meta app's webhook settings"
+          : "the app secret saved for this workspace doesn't open the Meta app this token comes from — the token may be from a different app",
+      };
+    }
+    const hook = rows(hooks.body).find((row) => row.object === "whatsapp_business_account" && row.active !== false);
+    const configure = `In Meta's App Dashboard → WhatsApp → Configuration, set the callback URL to ${app.callbackUrl} and subscribe it to "messages"`;
+    if (!hook) return notSubscribed(`the Meta app has no WhatsApp webhook set. ${configure}`);
+    const callback = String(hook.callback_url ?? "").slice(0, 200);
+    if (!sameCallback(callback, app.callbackUrl)) return notSubscribed(`the Meta app sends WhatsApp events to ${callback || "no address"}, not to this CRM. ${configure}`);
+    const fields = ((hook.fields as unknown[] | undefined) ?? []).map((f) => (typeof f === "string" ? f : String((f as { name?: unknown })?.name ?? "")));
+    if (!fields.includes("messages")) return notSubscribed(`the Meta app's WhatsApp webhook isn't subscribed to "messages". ${configure}`);
+
+    // 2. The account holding this number sends to that app — matched by ID. debug_token is asked with the APP's own
+    //    token, as Meta requires; the WhatsApp token is only the token under inspection.
+    const debug = await call("GET", `debug_token?input_token=${encodeURIComponent(input.accessToken)}`, `${appId}|${app.appSecret}`);
+    const token = (debug.body?.data ?? {}) as { app_id?: unknown; granular_scopes?: { scope?: string; target_ids?: string[] }[] };
+    if (!debug.ok || String(token.app_id ?? "") !== appId) return { state: "unknown", detail: debug.ok ? fromOtherApp : "Meta wouldn't describe this token to this CRM's Meta app" };
+    const accounts = [...new Set((token.granular_scopes ?? []).filter((s) => s.scope?.startsWith("whatsapp_business_")).flatMap((s) => s.target_ids ?? []))];
+    let waba: string | null = null;
+    for (const account of accounts.slice(0, 10)) {
+      const numbers = await call("GET", `${encodeURIComponent(account)}/phone_numbers?fields=id`);
+      if (rows(numbers.body).some((row) => String(row.id) === input.phoneNumberId)) { waba = account; break; }
+    }
+    if (!waba) return { state: "unknown", detail: "Meta didn't say which WhatsApp Business account this number is on" };
+    const onAccount = `${encodeURIComponent(waba)}/subscribed_apps`;
+    const subscribers = async () => {
+      const listed = await call("GET", onAccount);
+      return listed.ok ? rows(listed.body).map((row) => String((row.whatsapp_business_api_data as { id?: unknown } | undefined)?.id ?? "")) : null;
+    };
+    const before = await subscribers();
+    if (!before) return { state: "unknown", detail: "Meta didn't say which apps this account sends its messages to" };
+    if (before.includes(appId)) return { state: "subscribed", subscribedNow: false };
+
+    // 3. Subscribe it — the token is proven above to be that app's own, so the POST can only add that app.
+    const elsewhere = before.length ? "Meta sends this WhatsApp account's messages to a different app, not this CRM's" : "Meta isn't sending this WhatsApp account's messages to any app";
+    const made = await call("POST", onAccount);
+    const after = made.ok ? await subscribers() : null;
+    return after?.includes(appId) ? { state: "subscribed", subscribedNow: true } : notSubscribed(`${elsewhere}, and switching it on failed`);
+  } catch {
+    return { state: "unknown", detail: "Meta didn't answer in time" };
+  }
+}
+
 type GraphError = { message?: unknown; code?: unknown; type?: unknown; error_subcode?: unknown };
 
 /**
@@ -413,10 +559,12 @@ export async function probeWhatsApp(
     fetch?: FetchLike;
     baseUrl?: string;
     checkWebhook?: () => Promise<WebhookCheck>;
+    checkSubscription?: () => Promise<SubscriptionCheck>;
+    receivingApp?: ReceivingApp | null;
   } = {},
 ): Promise<ProbeResult> {
   const doFetch = deps.fetch ?? fetch;
-  const secrets = [input.accessToken];
+  const secrets = [input.accessToken, deps.receivingApp?.appSecret ?? ""].filter(Boolean);
 
   let res: Response;
   try {
@@ -462,11 +610,32 @@ export async function probeWhatsApp(
     });
   }
 
+  // Said on the Connected screen either way — never a green tick over an account Meta sends nothing from.
+  const subscription = deps.checkSubscription
+    ? await deps.checkSubscription()
+    : await checkWhatsAppSubscription(input, deps.receivingApp ?? null, doFetch);
+  if (subscription.state === "not_subscribed") {
+    warnings.push({
+      code: "not_subscribed",
+      message: `Incoming messages will NOT arrive: ${subscription.detail}. Messages you send will go. Fix that, then test again.`,
+    });
+  } else if (subscription.state === "unknown") {
+    warnings.push({
+      code: "subscription_unconfirmed",
+      message:
+        `Incoming messages couldn't be confirmed — ${subscription.detail}. Messages you send will go. Check Meta's App Dashboard → WhatsApp → Configuration: ` +
+        "the webhook must be this CRM's address and subscribed to \"messages\". Send this number a WhatsApp from your phone; it should appear in the Inbox within a minute.",
+    });
+  }
+
   const facts: { label: string; value: string }[] = [];
   if (displayNumber) facts.push({ label: "Number", value: displayNumber });
   if (verifiedName) facts.push({ label: "Verified name", value: verifiedName });
   if (quality) facts.push({ label: "Quality rating", value: quality });
   facts.push({ label: "Phone number ID", value: input.phoneNumberId });
+  if (subscription.state === "subscribed") {
+    facts.push({ label: "Incoming messages", value: subscription.subscribedNow ? "Turned on now — Meta will send them to this CRM" : "Meta sends them to this CRM" });
+  }
 
   return succeed(
     verifiedName
@@ -494,7 +663,7 @@ function appBaseUrlForProbe(): string {
 export async function probeIntegration(
   integrationId: string,
   values: Readonly<Record<string, string>>,
-  deps: { verify?: SmtpVerifier; fetch?: FetchLike; checkWebhook?: () => Promise<WebhookCheck> } = {},
+  deps: { verify?: SmtpVerifier; fetch?: FetchLike; checkWebhook?: () => Promise<WebhookCheck>; receivingApp?: ReceivingApp | null } = {},
 ): Promise<ProbeResult> {
   if (integrationId === "smtp") {
     const portRaw = (values.SMTP_PORT ?? "").trim();

@@ -10,8 +10,14 @@ import { recordIntegrationVerified, recordIntegrationFailure } from "@/lib/integ
 import { commitVerifiedCredentials } from "@/lib/integrationCommit";
 import { withActingStaffScope } from "@/lib/actingScope";
 import { reconcileTenantChannels } from "@/lib/channelRegistration";
+import { whatsappReceivingApp } from "@/lib/metaWorkspaceApp";
+import { appBaseUrl } from "@/lib/campaigns";
 
 const OVERRIDES_PATH = "/settings/integrations";
+
+/** WhatsApp's test checks Meta delivers to the app whose webhook reaches THIS workspace. */
+const receivingAppFor = (integrationId: string, tenantId: string) =>
+  integrationId === "whatsapp" ? whatsappReceivingApp(tenantId, appBaseUrl()) : Promise.resolve(null);
 
 /**
  * What the wizard renders. Structured rather than `ActionResult` because the
@@ -88,7 +94,7 @@ export async function verifyAndSaveIntegration(
     // directly rather than asserted against this file's source text. Everything
     // this action adds around it is auth, wiring, auditing and revalidation.
     const outcome = await commitVerifiedCredentials(integrationId, values ?? {}, {
-      probe: (id, clean) => probeIntegration(id, clean),
+      probe: async (id, clean) => probeIntegration(id, clean, { receivingApp: await receivingAppFor(id, tenantId) }),
       saveBundle: (clean) => putTenantCredentialBundle(tenantId, clean),
       recordVerified: () => recordIntegrationVerified(tenantId, integrationId),
     });
@@ -175,7 +181,7 @@ export async function retestIntegration(integrationId: string): Promise<FlowResu
     const clean: Record<string, string> = {};
     for (const key of flowFieldKeys(flow)) clean[key] = String(bundle[key] ?? "").trim();
 
-    const result = await probeIntegration(integrationId, clean);
+    const result = await probeIntegration(integrationId, clean, { receivingApp: await receivingAppFor(integrationId, tenantId) });
 
     if (!result.ok) {
       await recordIntegrationFailure(
