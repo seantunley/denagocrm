@@ -5,7 +5,7 @@ import ModalTrigger from "@/components/Modal";
 import { formatDate } from "@/lib/format";
 import { markWaitingOnStock, stockIsIn, useOrderStockDate } from "@/app/actions/stockWait";
 import { scheduleDelivery } from "@/app/actions/fulfilment";
-import { deliveryAtRisk, earliestDelivery, etaPassed, type OrderWait, type StockWait } from "@/lib/stockWait";
+import { deliveryAtRisk, earliestDelivery, etaPassed, stockWaitStamp, type OrderWait, type StockWait } from "@/lib/stockWait";
 
 /**
  * Waiting on stock on the Deliveries board (lib/stockWait.ts). A collapsed strip above the columns, so a paid deal
@@ -158,6 +158,8 @@ export function StockWaitForm({ quoteId, number, wait, order = null, suppliers, 
   return (
     <ModalTrigger label={label} title={`Waiting on stock — Q-${number}`} buttonClass={linkClass}>
       <SaveForm success="Saved" resetOnSuccess={false} action={markWaitingOnStock.bind(null, quoteId)} className="space-y-3">
+        {/* What this form was opened with: a save over someone else's newer change is refused, not lost. */}
+        <input type="hidden" name="was" value={stockWaitStamp({ waiting: Boolean(wait?.byHand), eta: wait?.eta ?? null, supplier: wait?.supplier ?? null, reference: wait?.reference ?? null })} />
         {order ? (
           <p className="text-xs text-muted-foreground">
             Purchase order {order.reference ?? "(no number)"}{order.supplier ? ` from ${order.supplier}` : ""} says{" "}

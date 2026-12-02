@@ -11,7 +11,7 @@ import { requireModuleEnabled, isModuleEnabled } from "@/lib/modules/enabled";
 import { logAudit } from "@/lib/audit";
 import { putWorkspaceSetting } from "@/lib/settings";
 import { formatDate } from "@/lib/format";
-import { PREP_DAYS_KEY, PREP_DAY_CHOICES, orderWait } from "@/lib/stockWait";
+import { PREP_DAYS_KEY, PREP_DAY_CHOICES, orderWait, stockWaitStamp } from "@/lib/stockWait";
 import { incomingUnitsByQuote } from "@/lib/stockWaitLoader";
 import { QUOTE_GONE } from "@/lib/quoteDelivery";
 import { LIVE_ACCEPTED, refuseUnlessLiveAccepted } from "@/lib/quoteLive";
@@ -33,12 +33,18 @@ export async function markWaitingOnStock(quoteId: string, formData: FormData) {
       const tenantId = await actingTenantId();
       const quote = await prisma.quote.findFirst({
         where: { id: quoteId, tenantId },
-        select: { id: true, number: true, status: true, deletedAt: true, supersededAt: true, deliveredAt: true, stockWaitingSince: true, contactId: true, leadId: true },
+        select: {
+          id: true, number: true, status: true, deletedAt: true, supersededAt: true, deliveredAt: true, contactId: true, leadId: true,
+          stockWaitingSince: true, stockExpectedAt: true, stockSupplier: true, stockReference: true,
+        },
       });
       if (!quote) refuse(QUOTE_GONE);
       // The board's own rule: live and accepted — not trashed, not replaced by a revision (review of #1248).
       refuseUnlessLiveAccepted(quote, "wait on stock");
       if (quote.deliveredAt) refuse("This one has already been delivered.");
+      // Opened on a stale form? Someone changed (or set, or cleared) the stock date since — say so, don't overwrite it.
+      const now = stockWaitStamp({ waiting: Boolean(quote.stockWaitingSince), eta: quote.stockExpectedAt, supplier: quote.stockSupplier, reference: quote.stockReference });
+      if (String(formData.get("was") ?? "") !== now) refuse("Someone changed this deal's stock details since you opened the form — refresh the board and try again.");
 
       const dateRaw = String(formData.get("expectedAt") ?? "").trim();
       const expectedAt = dateRaw ? new Date(dateRaw) : null;
@@ -62,10 +68,14 @@ export async function markWaitingOnStock(quoteId: string, formData: FormData) {
       }
       const reference = String(formData.get("reference") ?? "").trim().slice(0, 80) || null;
 
-      // Written only while the quote is still live and accepted, undelivered, and its wait is as it was read — a
-      // cancellation, a revision or another person's change meanwhile writes nothing.
+      // Written only while the quote is still live and accepted, undelivered, and its wait is EXACTLY as read — date,
+      // supplier and order number too, not only when the wait began (review of #1248): a cancellation, a revision or
+      // another person's edit landing meanwhile writes nothing.
       const updated = await prisma.quote.updateMany({
-        where: { id: quoteId, tenantId, deliveredAt: null, stockWaitingSince: quote.stockWaitingSince, ...LIVE_ACCEPTED },
+        where: {
+          id: quoteId, tenantId, deliveredAt: null, ...LIVE_ACCEPTED,
+          stockWaitingSince: quote.stockWaitingSince, stockExpectedAt: quote.stockExpectedAt, stockSupplier: quote.stockSupplier, stockReference: quote.stockReference,
+        },
         data: { stockWaitingSince: quote.stockWaitingSince ?? new Date(), stockExpectedAt: expectedAt, stockSupplier: supplier, stockReference: reference },
       });
       if (updated.count !== 1) refuse("This deal changed while you were saving — refresh the board and try again.");

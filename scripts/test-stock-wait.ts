@@ -12,6 +12,8 @@
  *   - receiving the order (the unit no longer incoming) ends the wait;
  *   - none of it ever touches the delivery date;
  *   - only a live, accepted quote: a superseded one is refused, and so is one cancelled while the save waits;
+ *   - two people editing the same stock date: a save from a stale form is refused, not a silent overwrite; two
+ *     saves at the same instant, exactly one lands;
  *   - two "Stock's in" at once: exactly one succeeds;
  *   - with Suppliers on: a typed (forged) supplier and another workspace's supplier are refused;
  *   - B's member can't mark A's quote, and nothing is written.
@@ -22,6 +24,7 @@ import { basePrisma } from "../src/lib/db";
 import { __setTenantEnforcingForTests } from "../src/lib/tenantEnforcement";
 import { markWaitingOnStock, stockIsIn, useOrderStockDate } from "../src/app/actions/stockWait";
 import { stockWaitsFor } from "../src/lib/stockWaitLoader";
+import { stockWaitStamp } from "../src/lib/stockWait";
 import { seedTwoTenants, teardown } from "./harness/seed";
 import { actAsStaff } from "./harness/actAs";
 
@@ -77,9 +80,15 @@ async function main() {
       return (await asA(() => stockWaitsFor([q]))).get(quoteId) ?? null;
     };
     const day = (d: Date | null | undefined) => d?.toISOString().slice(0, 10) ?? null;
+    // What the board's form carries: the stock details as they are now (stockWaitStamp).
+    const stampNow = async () => {
+      const q = await basePrisma.quote.findUniqueOrThrow({ where: { id: quoteId } });
+      return stockWaitStamp({ waiting: Boolean(q.stockWaitingSince), eta: q.stockExpectedAt, supplier: q.stockSupplier, reference: q.stockReference });
+    };
+    const fresh = async (fields: Record<string, string>) => form({ ...fields, was: await stampNow() });
 
     console.log("\nBy hand");
-    const marked = await settled(asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-01-14", supplier: "Club Car", reference: "CC-991" }))));
+    const marked = await settled(asA(async () => markWaitingOnStock(quoteId, await fresh({ expectedAt: "2027-01-14", supplier: "Club Car", reference: "CC-991" }))));
     let w = await wait();
     check("Waiting on stock: by hand, with its date, supplier and order number", !refused(marked) && w?.byHand === true && day(w.eta) === "2027-01-14" && w.supplier === "Club Car" && w.reference === "CC-991" && w.order === null, errorOf(marked));
     const inNow = await settled(asA(() => stockIsIn(quoteId)));
@@ -95,7 +104,7 @@ async function main() {
     check("Stock's in with no by-hand date is refused", refused(stockInOnOrder), errorOf(stockInOnOrder));
 
     console.log("\nA date set by hand over the order");
-    const override = await settled(asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-02-20", supplier: "Yamaha", reference: `PO-${SFX}` }))));
+    const override = await settled(asA(async () => markWaitingOnStock(quoteId, await fresh({ expectedAt: "2027-02-20", supplier: "Yamaha", reference: `PO-${SFX}` }))));
     w = await wait();
     check("your date wins, and the order's is kept", !refused(override) && w?.byHand === true && day(w.eta) === "2027-02-20" && day(w.order?.eta) === "2027-02-10", JSON.stringify(w));
     const falseSuccess = await settled(asA(() => stockIsIn(quoteId)));
@@ -110,7 +119,7 @@ async function main() {
     console.log("\nReceived");
     await basePrisma.stockUnit.update({ where: { id: unit.id }, data: { status: "available" } });
     check("the unit received: the wait ends", (await wait()) === null);
-    await asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-04-01" })));
+    await asA(async () => markWaitingOnStock(quoteId, await fresh({ expectedAt: "2027-04-01" })));
     const noOrder = await settled(asA(() => useOrderStockDate(quoteId)));
     check("Use the order's date with no order is refused", refused(noOrder) && /Stock's in/.test(errorOf(noOrder)), errorOf(noOrder));
     await asA(() => stockIsIn(quoteId));
@@ -120,7 +129,7 @@ async function main() {
 
     console.log("\nOnly a live, accepted quote (review of #1248)");
     await basePrisma.quote.update({ where: { id: quoteId }, data: { supersededAt: new Date() } });
-    const onReplaced = await settled(asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-05-01" }))));
+    const onReplaced = await settled(asA(async () => markWaitingOnStock(quoteId, await fresh({ expectedAt: "2027-05-01" }))));
     check("a quote replaced by a revision is refused, nothing written", refused(onReplaced) && (await basePrisma.quote.findUniqueOrThrow({ where: { id: quoteId } })).stockWaitingSince === null, errorOf(onReplaced));
     await basePrisma.quote.update({ where: { id: quoteId }, data: { supersededAt: null } });
 
@@ -132,7 +141,7 @@ async function main() {
       await gate;
       await tx.quote.update({ where: { id: quoteId }, data: { status: "cancelled" } });
     }, { timeout: 30_000, maxWait: 10_000 });
-    const pending = settled(asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-05-01" }))));
+    const pending = settled(asA(async () => markWaitingOnStock(quoteId, await fresh({ expectedAt: "2027-05-01" }))));
     const queued = await waitForLockWaiter();
     release();
     await holder;
@@ -140,8 +149,28 @@ async function main() {
     check("cancelled while the save waited: refused, nothing written", queued && refused(raced) && (await basePrisma.quote.findUniqueOrThrow({ where: { id: quoteId } })).stockWaitingSince === null, `queued=${queued} ${errorOf(raced)}`);
     await basePrisma.quote.update({ where: { id: quoteId }, data: { status: "accepted" } });
 
+    console.log("\nTwo people editing the same stock date (review of #1248)");
+    await asA(async () => markWaitingOnStock(quoteId, await fresh({ expectedAt: "2027-05-01", supplier: "Club Car", reference: "CC-1" })));
+    const opened = await stampNow(); // both open the form now
+    const first = await settled(asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-05-01", supplier: "Club Car", reference: "CC-2", was: opened }))));
+    const stale = await settled(asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-06-15", supplier: "Club Car", reference: "CC-1", was: opened }))));
+    let row = await basePrisma.quote.findUniqueOrThrow({ where: { id: quoteId } });
+    check("the first edit (order number only) is saved", !refused(first) && row.stockReference === "CC-2", errorOf(first));
+    check("the second, from the same stale form, is REFUSED — not a silent overwrite", refused(stale) && /changed this deal's stock details/.test(errorOf(stale)) && day(row.stockExpectedAt) === "2027-05-01", errorOf(stale));
+    const again2 = await stampNow();
+    const racing2 = await Promise.all([
+      settled(asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-07-01", supplier: "Club Car", reference: "CC-2", was: again2 })))),
+      settled(asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-05-01", supplier: "Yamaha", reference: "CC-2", was: again2 })))),
+    ]);
+    row = await basePrisma.quote.findUniqueOrThrow({ where: { id: quoteId } });
+    const won = racing2.findIndex((r) => !refused(r));
+    check("two edits at the same instant: exactly one is saved, and it is the one that won",
+      racing2.filter((r) => !refused(r)).length === 1 && (won === 0 ? day(row.stockExpectedAt) === "2027-07-01" && row.stockSupplier === "Club Car" : day(row.stockExpectedAt) === "2027-05-01" && row.stockSupplier === "Yamaha"),
+      JSON.stringify(racing2.map(errorOf)));
+    await asA(() => stockIsIn(quoteId));
+
     console.log("\nTwo clears at once");
-    await asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-05-01" })));
+    await asA(async () => markWaitingOnStock(quoteId, await fresh({ expectedAt: "2027-05-01" })));
     const both = await Promise.all([settled(asA(() => stockIsIn(quoteId))), settled(asA(() => stockIsIn(quoteId)))]);
     check("exactly one succeeds — the other finds nothing to clear", both.filter((r) => !refused(r)).length === 1 && (await wait()) === null, JSON.stringify(both.map(errorOf)));
 
@@ -151,11 +180,11 @@ async function main() {
     const ownVendor = await basePrisma.vendor.create({ data: { tenantId: a.tenantId, name: `Club Car ${SFX}`, kind: "oem" } });
     const theirVendor = await basePrisma.vendor.create({ data: { tenantId: b.tenantId, name: `Bravo ${SFX}`, kind: "oem" } });
     try {
-      const forged = await settled(asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-05-01", supplier: "Anyone at all" }))));
+      const forged = await settled(asA(async () => markWaitingOnStock(quoteId, await fresh({ expectedAt: "2027-05-01", supplier: "Anyone at all" }))));
       check("a typed supplier name is refused while Suppliers is on", refused(forged) && (await basePrisma.quote.findUniqueOrThrow({ where: { id: quoteId } })).stockSupplier === null, errorOf(forged));
-      const foreignVendor = await settled(asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-05-01", vendorId: theirVendor.id }))));
+      const foreignVendor = await settled(asA(async () => markWaitingOnStock(quoteId, await fresh({ expectedAt: "2027-05-01", vendorId: theirVendor.id }))));
       check("another workspace's supplier is refused", refused(foreignVendor) && (await basePrisma.quote.findUniqueOrThrow({ where: { id: quoteId } })).stockSupplier === null, errorOf(foreignVendor));
-      const chosen = await settled(asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-05-01", vendorId: ownVendor.id }))));
+      const chosen = await settled(asA(async () => markWaitingOnStock(quoteId, await fresh({ expectedAt: "2027-05-01", vendorId: ownVendor.id }))));
       check("one of its own suppliers is stored by name", !refused(chosen) && (await basePrisma.quote.findUniqueOrThrow({ where: { id: quoteId } })).stockSupplier === ownVendor.name, errorOf(chosen));
       await asA(() => stockIsIn(quoteId));
     } finally {
@@ -163,7 +192,7 @@ async function main() {
     }
 
     console.log("\nWorkspaces");
-    const foreign = await settled(asB(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-05-01" }))));
+    const foreign = await settled(asB(async () => markWaitingOnStock(quoteId, await fresh({ expectedAt: "2027-05-01" }))));
     const untouched = await basePrisma.quote.findUniqueOrThrow({ where: { id: quoteId } });
     check("B's member can't mark A's quote, and nothing is written", refused(foreign) && untouched.stockWaitingSince === null, errorOf(foreign));
   } finally {

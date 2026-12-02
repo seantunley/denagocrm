@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { deliveryAtRisk, earliestDelivery, etaPassed, parsePrepDays, stockWait, type StockWaitQuote } from "../src/lib/stockWait";
+import { deliveryAtRisk, earliestDelivery, etaPassed, parsePrepDays, stockWait, stockWaitStamp, type StockWaitQuote } from "../src/lib/stockWait";
 import { stuckReasons, type StuckInput, type StuckQuote } from "../src/lib/assistantStuck";
 
 // Sean, 2026-12-02: a customer has paid, but the stock is only coming later. It stays on the Deliveries board, in a
@@ -44,6 +44,17 @@ test("the delivery date is suggested, never moved; a booking the stock would mis
   assert.equal(deliveryAtRisk(null, d("2027-01-15")), false);
   assert.equal(etaPassed(w, d("2027-01-21")), true);
   assert.equal(etaPassed(w, d("2027-01-20")), false);
+});
+
+test("the form's stamp: changes when any of the date, supplier or order number does", () => {
+  const base = { waiting: true, eta: d("2027-01-14"), supplier: "Club Car", reference: "CC-1" };
+  assert.equal(stockWaitStamp({ ...base, waiting: false }), "", "not waiting by hand");
+  const s = stockWaitStamp(base);
+  assert.notEqual(stockWaitStamp({ ...base, eta: d("2027-01-15") }), s);
+  assert.notEqual(stockWaitStamp({ ...base, supplier: "Yamaha" }), s);
+  assert.notEqual(stockWaitStamp({ ...base, reference: "CC-2" }), s);
+  assert.notEqual(stockWaitStamp({ ...base, eta: null }), s);
+  assert.equal(stockWaitStamp({ ...base }), s);
 });
 
 test("prep days: a fixed list, default 2", () => {
@@ -100,8 +111,12 @@ test("the writes: live and accepted, unchanged since read, and the supplier from
   const actions = src("src/app/actions/stockWait.ts");
   const mark = actions.slice(actions.indexOf("export async function markWaitingOnStock"), actions.indexOf("async function clearByHandWait"));
   assert.match(mark, /refuseUnlessLiveAccepted\(quote, "wait on stock"\)/);
-  assert.match(mark, /where: \{ id: quoteId, tenantId, deliveredAt: null, stockWaitingSince: quote\.stockWaitingSince, \.\.\.LIVE_ACCEPTED \}/);
+  // The write binds the whole wait as read — date, supplier and order number, not only when it began.
+  assert.match(mark, /id: quoteId, tenantId, deliveredAt: null, \.\.\.LIVE_ACCEPTED,\s*stockWaitingSince: quote\.stockWaitingSince, stockExpectedAt: quote\.stockExpectedAt, stockSupplier: quote\.stockSupplier, stockReference: quote\.stockReference,/);
   assert.match(mark, /if \(updated\.count !== 1\) refuse\(/);
+  // And a save from a stale form is refused before it writes.
+  assert.match(mark, /if \(String\(formData\.get\("was"\) \?\? ""\) !== now\) refuse\(/);
+  assert.match(src("src/components/deliveries/StockWait.tsx"), /<input type="hidden" name="was" value=\{stockWaitStamp\(/);
   // Suppliers on: a typed name is refused; only this workspace's supplier, or none.
   assert.match(mark, /if \(await isModuleEnabled\("suppliers"\)\) \{\s*if \(typed\) refuse\(/);
   assert.match(mark, /prisma\.vendor\.findFirst\(\{ where: \{ id: vendorId, tenantId, deletedAt: null \}/);

@@ -78,6 +78,15 @@ export function deliveryAtRisk(wait: StockWait | null, scheduledFor: Date | null
   return wait.eta.toISOString().slice(0, 10) > scheduledFor.toISOString().slice(0, 10);
 }
 
+/**
+ * The by-hand wait as one string — what the form was opened with, sent back on save, so an edit made on a stale form
+ * (someone else changed the date, supplier or order number since) is refused instead of silently overwriting it
+ * (review of #1248). "" = no by-hand wait.
+ */
+export function stockWaitStamp(w: { waiting: boolean; eta: Date | null; supplier: string | null; reference: string | null }): string {
+  return w.waiting ? `w|${w.eta?.toISOString() ?? ""}|${w.supplier ?? ""}|${w.reference ?? ""}` : "";
+}
+
 /** Prep days offered in Settings — a short fixed list, not free text. */
 export const PREP_DAY_CHOICES = [0, 1, 2, 3, 5, 7, 10, 14] as const;
 export const PREP_DAYS_KEY = "DELIVERY_PREP_DAYS";
