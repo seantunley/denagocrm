@@ -291,6 +291,10 @@ export default async function DeliveriesPage() {
                           <span className="shrink-0 rounded-full bg-muted px-2 py-1 text-[10px] font-medium text-muted-foreground">{stage?.title}</span>
                         </div>
                         <p className="mt-2 text-[11px] text-muted-foreground">{photos} handover photo{photos === 1 ? "" : "s"}{quote.deliveryScheduledFor ? ` · ${formatDate(quote.deliveryScheduledFor)}` : ""}{quote.depositPaidCents != null ? ` · deposit ${formatZAR(quote.depositPaidCents, withCurrency(moneyFmt, quote.currency))}` : ""}</p>
+                        {/* The same stock warning and controls as the desktop card (review of #1248): a booked
+                            delivery the stock would miss is red here too, and a manager can set or clear the wait. */}
+                        <div className="mt-1.5"><StockChip wait={stockWaits.get(quote.id)} scheduledFor={quote.deliveryScheduledFor} todayStart={todayStart} /></div>
+                        {canManage && <StockWaitCardActions quoteId={quote.id} number={quote.number} wait={stockWaits.get(quote.id)} suppliers={stockSuppliers} />}
                         {/* The phone is the handover tool: money and paperwork sit behind Details. */}
                         <ModalTrigger
                           label={<span className="inline-flex items-center gap-1"><PanelRightOpen className="size-3.5" /> Details</span>}

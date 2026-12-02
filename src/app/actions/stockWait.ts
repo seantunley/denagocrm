@@ -115,7 +115,7 @@ async function clearByHandWait(quoteId: string, mode: "stock_in" | "order_date")
     if (!quote) refuse(QUOTE_GONE);
     refuseUnlessLiveAccepted(quote, "wait on stock");
     if (!quote.stockWaitingSince) refuse("This deal has no stock date set by hand — it may have just been cleared. Refresh the board.");
-    const order = orderWait((await incomingUnitsByQuote([quote], tx)).get(quote.id) ?? []);
+    const order = orderWait((await incomingUnitsByQuote([quote], tenantId, tx)).get(quote.id) ?? []);
     if (mode === "stock_in" && order) {
       refuse(`This deal's stock is on purchase order ${order.reference ?? "(no number)"}, which hasn't been received. Receive it in Stock, or use the order's date.`);
     }

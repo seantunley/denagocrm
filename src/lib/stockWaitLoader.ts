@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma } from "./db";
 import { getWorkspaceSetting } from "./settings";
+import { actingTenantId } from "./actingTenant";
 import { NOT_IN_YET, PREP_DAYS_KEY, parsePrepDays, stockWait, type IncomingUnit, type StockWait, type StockWaitQuote } from "./stockWait";
 
 /**
@@ -9,6 +10,8 @@ import { NOT_IN_YET, PREP_DAYS_KEY, parsePrepDays, stockWait, type IncomingUnit,
  */
 export async function incomingUnitsByQuote(
   quotes: readonly { id: string; leadId: string | null }[],
+  /** The workspace, named in the query itself — the client may be a transaction's, which the guard can't see into. */
+  tenantId: string,
   /** A transaction's client, to read inside it (stockWait actions); the scoped client otherwise. */
   db: Pick<typeof prisma, "stockUnit"> = prisma,
 ): Promise<Map<string, IncomingUnit[]>> {
@@ -18,6 +21,7 @@ export async function incomingUnitsByQuote(
   const leadIds = quotes.map((q) => q.leadId).filter((id): id is string => Boolean(id));
   const units = await db.stockUnit.findMany({
     where: {
+      tenantId,
       deletedAt: null,
       status: { in: [...NOT_IN_YET] },
       OR: [
@@ -50,7 +54,7 @@ export async function incomingUnitsByQuote(
 
 /** Each deal's wait, by hand or from its purchase order. */
 export async function stockWaitsFor<Q extends StockWaitQuote & { id: string; leadId: string | null }>(quotes: readonly Q[]): Promise<Map<string, StockWait>> {
-  const incoming = await incomingUnitsByQuote(quotes);
+  const incoming = quotes.length ? await incomingUnitsByQuote(quotes, await actingTenantId()) : new Map<string, IncomingUnit[]>();
   const waits = new Map<string, StockWait>();
   for (const q of quotes) {
     const wait = stockWait(q, incoming.get(q.id));

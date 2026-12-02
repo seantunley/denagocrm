@@ -94,6 +94,11 @@ test("the board: waiting deals leave the columns for the strip, and the counts a
   assert.match(board, /\{queue\.length === 0 \?/);
   assert.match(board, /\{queue\.map\(\(quote\) => \{/);
   assert.doesNotMatch(board, /\{quotes\.map\(\(quote\) => \{/, "no list of every quote, strip deals included");
+  // The phone's cards carry the same stock chip and controls as the desktop's (review of #1248).
+  assert.equal(board.match(/<StockChip wait=\{stockWaits\.get\(quote\.id\)\} scheduledFor=\{quote\.deliveryScheduledFor\} todayStart=\{todayStart\} \/>/g)?.length, 2, "desktop and phone");
+  assert.equal(board.match(/<StockWaitCardActions quoteId=\{quote\.id\}/g)?.length, 2, "desktop and phone");
+  const phone = board.slice(board.indexOf("<MobileOnly"), board.indexOf("</MobileOnly>"));
+  assert.match(phone, /\{canManage && <StockWaitCardActions /, "managers only");
 });
 
 test("the buttons: Stock's in only with no order holding it; over an order, go back to the order's date", () => {
@@ -122,7 +127,8 @@ test("the writes: live and accepted, unchanged since read, and the supplier from
   assert.match(mark, /prisma\.vendor\.findFirst\(\{ where: \{ id: vendorId, tenantId, deletedAt: null \}/);
   const clear = actions.slice(actions.indexOf("async function clearByHandWait"), actions.indexOf("export async function stockIsIn"));
   assert.match(clear, /prisma\.\$transaction\(async \(tx\) => \{\s*await tx\.\$executeRaw`SELECT id FROM "Quote" WHERE id = \$\{quoteId\} AND "tenantId" = \$\{tenantId\} FOR UPDATE`/, "locked");
-  assert.match(clear, /incomingUnitsByQuote\(\[quote\], tx\)/, "its stock read inside the same transaction");
+  assert.match(clear, /incomingUnitsByQuote\(\[quote\], tenantId, tx\)/, "its stock read inside the same transaction, the workspace named");
+  assert.match(src("src/lib/stockWaitLoader.ts"), /db\.stockUnit\.findMany\(\{\s*where: \{\s*tenantId,/, "the guard can see the workspace in the query");
   assert.match(clear, /where: \{ id: quoteId, tenantId, stockWaitingSince: quote\.stockWaitingSince, stockExpectedAt: quote\.stockExpectedAt, \.\.\.LIVE_ACCEPTED \}/);
   assert.match(clear, /if \(cleared\.count !== 1\) refuse\(/);
 });

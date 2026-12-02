@@ -69,10 +69,16 @@ async function main() {
   const { a, b } = fixture;
   const tenants = [a.tenantId, b.tenantId];
   const quoteId = a.rows.quoteId;
+  let originalModules: string | null = null;
   try {
     __setTenantEnforcingForTests(true);
     const asA = <T>(work: () => Promise<T>) => actAsStaff(a, work, { enforcing: true });
     const asB = <T>(work: () => Promise<T>) => actAsStaff(b, work, { enforcing: true });
+    // Suppliers OFF to start: a typed supplier name is how a workspace without the module says who it's from.
+    // The Suppliers-on section below switches it on and back off; the finally restores what the fixture had.
+    originalModules = (await basePrisma.tenant.findUnique({ where: { id: a.tenantId }, select: { modules: true } }))?.modules ?? "";
+    const withoutSuppliers = originalModules.split(",").filter((id) => id && id !== "suppliers").join(",");
+    await basePrisma.tenant.update({ where: { id: a.tenantId }, data: { modules: withoutSuppliers } });
     const booked = new Date("2027-03-01T00:00:00Z");
     await basePrisma.quote.update({ where: { id: quoteId }, data: { status: "accepted", depositPaidAt: new Date(), depositPaidCents: 100_000, deliveryScheduledFor: booked } });
     const wait = async () => {
@@ -177,6 +183,7 @@ async function main() {
     console.log("\nThe supplier, with Suppliers switched on (review of #1248)");
     const granted = await basePrisma.tenant.findUnique({ where: { id: a.tenantId }, select: { modules: true } });
     await basePrisma.tenant.update({ where: { id: a.tenantId }, data: { modules: [...new Set([...(granted?.modules ?? "").split(",").filter(Boolean), "suppliers"])].join(",") } });
+    // Typed names are refused from here on, so each save below names a supplier by id or not at all.
     const ownVendor = await basePrisma.vendor.create({ data: { tenantId: a.tenantId, name: `Club Car ${SFX}`, kind: "oem" } });
     const theirVendor = await basePrisma.vendor.create({ data: { tenantId: b.tenantId, name: `Bravo ${SFX}`, kind: "oem" } });
     try {
@@ -197,6 +204,7 @@ async function main() {
     check("B's member can't mark A's quote, and nothing is written", refused(foreign) && untouched.stockWaitingSince === null, errorOf(foreign));
   } finally {
     __setTenantEnforcingForTests(null);
+    if (originalModules !== null) await basePrisma.tenant.update({ where: { id: a.tenantId }, data: { modules: originalModules } }).catch(() => {});
     await basePrisma.stockUnit.deleteMany({ where: { tenantId: { in: tenants } } });
     await basePrisma.purchaseOrder.deleteMany({ where: { tenantId: { in: tenants } } });
     await basePrisma.product.deleteMany({ where: { tenantId: { in: tenants } } });
