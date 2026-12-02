@@ -14,6 +14,7 @@ import { formatDate } from "@/lib/format";
 import { PREP_DAYS_KEY, PREP_DAY_CHOICES, orderWait } from "@/lib/stockWait";
 import { incomingUnitsByQuote } from "@/lib/stockWaitLoader";
 import { QUOTE_GONE } from "@/lib/quoteDelivery";
+import { LIVE_ACCEPTED, refuseUnlessLiveAccepted } from "@/lib/quoteLive";
 
 function refresh(quoteId: string) {
   revalidatePath("/deliveries");
@@ -31,34 +32,43 @@ export async function markWaitingOnStock(quoteId: string, formData: FormData) {
       const user = await requireQuoteAccess(quoteId, "deliveries.manage");
       const tenantId = await actingTenantId();
       const quote = await prisma.quote.findFirst({
-        where: { id: quoteId, tenantId, deletedAt: null },
-        select: { id: true, number: true, status: true, deliveredAt: true, stockWaitingSince: true, contactId: true, leadId: true },
+        where: { id: quoteId, tenantId },
+        select: { id: true, number: true, status: true, deletedAt: true, supersededAt: true, deliveredAt: true, stockWaitingSince: true, contactId: true, leadId: true },
       });
       if (!quote) refuse(QUOTE_GONE);
-      if (quote.status !== "accepted") refuse("Only an accepted quote is on the Deliveries board.");
+      // The board's own rule: live and accepted — not trashed, not replaced by a revision (review of #1248).
+      refuseUnlessLiveAccepted(quote, "wait on stock");
       if (quote.deliveredAt) refuse("This one has already been delivered.");
 
       const dateRaw = String(formData.get("expectedAt") ?? "").trim();
       const expectedAt = dateRaw ? new Date(dateRaw) : null;
       if (expectedAt && isNaN(expectedAt.getTime())) refuse("That expected date is not valid.");
 
-      let supplier: string | null = null;
+      // With Suppliers on, the supplier is one of THIS workspace's — or none. A typed name is only for a workspace
+      // without the module (review of #1248: a direct call could otherwise store any name with the module on).
       const vendorId = String(formData.get("vendorId") ?? "").trim();
-      if (vendorId) {
-        if (!(await isModuleEnabled("suppliers"))) refuse("Suppliers are switched off for this workspace.");
-        const vendor = await prisma.vendor.findFirst({ where: { id: vendorId, tenantId, deletedAt: null }, select: { name: true } });
-        if (!vendor) refuse("Choose one of your suppliers.");
-        supplier = vendor.name;
+      const typed = String(formData.get("supplier") ?? "").trim().slice(0, 120);
+      let supplier: string | null = null;
+      if (await isModuleEnabled("suppliers")) {
+        if (typed) refuse("Choose one of your suppliers — with Suppliers switched on, they come from Settings → Suppliers.");
+        if (vendorId) {
+          const vendor = await prisma.vendor.findFirst({ where: { id: vendorId, tenantId, deletedAt: null }, select: { name: true } });
+          if (!vendor) refuse("Choose one of your suppliers.");
+          supplier = vendor.name;
+        }
       } else {
-        supplier = String(formData.get("supplier") ?? "").trim().slice(0, 120) || null;
+        if (vendorId) refuse("Suppliers are switched off for this workspace — type the supplier's name.");
+        supplier = typed || null;
       }
       const reference = String(formData.get("reference") ?? "").trim().slice(0, 80) || null;
 
+      // Written only while the quote is still live and accepted, undelivered, and its wait is as it was read — a
+      // cancellation, a revision or another person's change meanwhile writes nothing.
       const updated = await prisma.quote.updateMany({
-        where: { id: quoteId, tenantId, deliveredAt: null },
+        where: { id: quoteId, tenantId, deliveredAt: null, stockWaitingSince: quote.stockWaitingSince, ...LIVE_ACCEPTED },
         data: { stockWaitingSince: quote.stockWaitingSince ?? new Date(), stockExpectedAt: expectedAt, stockSupplier: supplier, stockReference: reference },
       });
-      if (updated.count !== 1) refuse(QUOTE_GONE);
+      if (updated.count !== 1) refuse("This deal changed while you were saving — refresh the board and try again.");
       const when = expectedAt ? `expected ${formatDate(expectedAt)}` : "no date from the supplier yet";
       await logAudit({
         action: quote.stockWaitingSince ? "fulfilment.stock_eta_changed" : "fulfilment.waiting_on_stock",
@@ -83,20 +93,29 @@ async function clearByHandWait(quoteId: string, mode: "stock_in" | "order_date")
   await requireModuleEnabled("automotive");
   const user = await requireQuoteAccess(quoteId, "deliveries.manage");
   const tenantId = await actingTenantId();
-  const quote = await prisma.quote.findFirst({
-    where: { id: quoteId, tenantId, deletedAt: null },
-    select: { id: true, number: true, leadId: true, stockWaitingSince: true, contactId: true },
-  });
-  if (!quote) refuse(QUOTE_GONE);
-  if (!quote.stockWaitingSince) refuse("This deal has no stock date set by hand.");
-  const order = orderWait((await incomingUnitsByQuote([quote])).get(quote.id) ?? []);
-  if (mode === "stock_in" && order) {
-    refuse(`This deal's stock is on purchase order ${order.reference ?? "(no number)"}, which hasn't been received. Receive it in Stock, or use the order's date.`);
-  }
-  if (mode === "order_date" && !order) refuse("No purchase order holds stock for this deal — use Stock's in.");
-  await prisma.quote.updateMany({
-    where: { id: quoteId, tenantId },
-    data: { stockWaitingSince: null, stockExpectedAt: null, stockSupplier: null, stockReference: null },
+  // ONE TRANSACTION, THE QUOTE LOCKED (review of #1248): the wait, the quote's status and its incoming stock are
+  // read under the lock, and the clear is written only if the wait is still exactly what was read. Two clears at
+  // once: the second finds nothing to clear. A date changed meanwhile: the clear matches nothing and says so.
+  const { quote, order } = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "Quote" WHERE id = ${quoteId} AND "tenantId" = ${tenantId} FOR UPDATE`;
+    const quote = await tx.quote.findFirst({
+      where: { id: quoteId, tenantId },
+      select: { id: true, number: true, status: true, deletedAt: true, supersededAt: true, leadId: true, contactId: true, stockWaitingSince: true, stockExpectedAt: true },
+    });
+    if (!quote) refuse(QUOTE_GONE);
+    refuseUnlessLiveAccepted(quote, "wait on stock");
+    if (!quote.stockWaitingSince) refuse("This deal has no stock date set by hand — it may have just been cleared. Refresh the board.");
+    const order = orderWait((await incomingUnitsByQuote([quote], tx)).get(quote.id) ?? []);
+    if (mode === "stock_in" && order) {
+      refuse(`This deal's stock is on purchase order ${order.reference ?? "(no number)"}, which hasn't been received. Receive it in Stock, or use the order's date.`);
+    }
+    if (mode === "order_date" && !order) refuse("No purchase order holds stock for this deal — use Stock's in.");
+    const cleared = await tx.quote.updateMany({
+      where: { id: quoteId, tenantId, stockWaitingSince: quote.stockWaitingSince, stockExpectedAt: quote.stockExpectedAt, ...LIVE_ACCEPTED },
+      data: { stockWaitingSince: null, stockExpectedAt: null, stockSupplier: null, stockReference: null },
+    });
+    if (cleared.count !== 1) refuse("This deal changed while you were saving — refresh the board and try again.");
+    return { quote, order };
   });
   await logAudit({
     action: mode === "stock_in" ? "fulfilment.stock_in" : "fulfilment.stock_eta_from_order",

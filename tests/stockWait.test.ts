@@ -96,6 +96,22 @@ test("the buttons: Stock's in only with no order holding it; over an order, go b
   assert.match(actions, /if \(mode === "order_date" && !order\) refuse\(/);
 });
 
+test("the writes: live and accepted, unchanged since read, and the supplier from the workspace's list (review of #1248)", () => {
+  const actions = src("src/app/actions/stockWait.ts");
+  const mark = actions.slice(actions.indexOf("export async function markWaitingOnStock"), actions.indexOf("async function clearByHandWait"));
+  assert.match(mark, /refuseUnlessLiveAccepted\(quote, "wait on stock"\)/);
+  assert.match(mark, /where: \{ id: quoteId, tenantId, deliveredAt: null, stockWaitingSince: quote\.stockWaitingSince, \.\.\.LIVE_ACCEPTED \}/);
+  assert.match(mark, /if \(updated\.count !== 1\) refuse\(/);
+  // Suppliers on: a typed name is refused; only this workspace's supplier, or none.
+  assert.match(mark, /if \(await isModuleEnabled\("suppliers"\)\) \{\s*if \(typed\) refuse\(/);
+  assert.match(mark, /prisma\.vendor\.findFirst\(\{ where: \{ id: vendorId, tenantId, deletedAt: null \}/);
+  const clear = actions.slice(actions.indexOf("async function clearByHandWait"), actions.indexOf("export async function stockIsIn"));
+  assert.match(clear, /prisma\.\$transaction\(async \(tx\) => \{\s*await tx\.\$executeRaw`SELECT id FROM "Quote" WHERE id = \$\{quoteId\} AND "tenantId" = \$\{tenantId\} FOR UPDATE`/, "locked");
+  assert.match(clear, /incomingUnitsByQuote\(\[quote\], tx\)/, "its stock read inside the same transaction");
+  assert.match(clear, /where: \{ id: quoteId, tenantId, stockWaitingSince: quote\.stockWaitingSince, stockExpectedAt: quote\.stockExpectedAt, \.\.\.LIVE_ACCEPTED \}/);
+  assert.match(clear, /if \(cleared\.count !== 1\) refuse\(/);
+});
+
 test("the actions: deliveries.manage on a quote they may open, this workspace's supplier only, the owner's prep days", () => {
   const actions = src("src/app/actions/stockWait.ts");
   assert.equal(actions.match(/requireQuoteAccess\(quoteId, "deliveries\.manage"\)/g)?.length, 2, "mark, and the shared clear");

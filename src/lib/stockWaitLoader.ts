@@ -7,12 +7,16 @@ import { NOT_IN_YET, PREP_DAYS_KEY, parsePrepDays, stockWait, type IncomingUnit,
  * Incoming units for these deals (stockWait.ts): sold to the quote, or held by an active reservation on the quote
  * or — a reservation made before the quote — on its deal. Scoped client: this workspace's units only.
  */
-export async function incomingUnitsByQuote(quotes: readonly { id: string; leadId: string | null }[]): Promise<Map<string, IncomingUnit[]>> {
+export async function incomingUnitsByQuote(
+  quotes: readonly { id: string; leadId: string | null }[],
+  /** A transaction's client, to read inside it (stockWait actions); the scoped client otherwise. */
+  db: Pick<typeof prisma, "stockUnit"> = prisma,
+): Promise<Map<string, IncomingUnit[]>> {
   const byQuote = new Map<string, IncomingUnit[]>();
   if (!quotes.length) return byQuote;
   const ids = quotes.map((q) => q.id);
   const leadIds = quotes.map((q) => q.leadId).filter((id): id is string => Boolean(id));
-  const units = await prisma.stockUnit.findMany({
+  const units = await db.stockUnit.findMany({
     where: {
       deletedAt: null,
       status: { in: [...NOT_IN_YET] },

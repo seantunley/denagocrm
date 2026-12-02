@@ -11,6 +11,9 @@
  *   - "Use the order's date" drops the by-hand date back to the order's, and is refused with no by-hand date;
  *   - receiving the order (the unit no longer incoming) ends the wait;
  *   - none of it ever touches the delivery date;
+ *   - only a live, accepted quote: a superseded one is refused, and so is one cancelled while the save waits;
+ *   - two "Stock's in" at once: exactly one succeeds;
+ *   - with Suppliers on: a typed (forged) supplier and another workspace's supplier are refused;
  *   - B's member can't mark A's quote, and nothing is written.
  *
  * SAFETY: refuses to run outside NODE_ENV=test on a *_test database, and removes what it creates.
@@ -38,6 +41,18 @@ const form = (entries: Record<string, string>) => {
   for (const [key, value] of Object.entries(entries)) data.set(key, value);
   return data;
 };
+
+/** Until some connection to this database is waiting on a lock — the save, queued on the quote's row. */
+async function waitForLockWaiter(timeoutMs = 15_000): Promise<boolean> {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    const [{ n }] = await basePrisma.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+    if (n > 0) return true;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return false;
+}
 
 function guardEnvironment() {
   if (process.env.NODE_ENV !== "test") throw new Error("Refusing to run outside NODE_ENV=test");
@@ -103,6 +118,50 @@ async function main() {
     const after = await basePrisma.quote.findUniqueOrThrow({ where: { id: quoteId } });
     check("none of it moved the booked delivery date", after.deliveryScheduledFor?.getTime() === booked.getTime(), String(after.deliveryScheduledFor));
 
+    console.log("\nOnly a live, accepted quote (review of #1248)");
+    await basePrisma.quote.update({ where: { id: quoteId }, data: { supersededAt: new Date() } });
+    const onReplaced = await settled(asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-05-01" }))));
+    check("a quote replaced by a revision is refused, nothing written", refused(onReplaced) && (await basePrisma.quote.findUniqueOrThrow({ where: { id: quoteId } })).stockWaitingSince === null, errorOf(onReplaced));
+    await basePrisma.quote.update({ where: { id: quoteId }, data: { supersededAt: null } });
+
+    // Cancelled while the save waits on the quote's row: the write's own predicate refuses it.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const holder = basePrisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM "Quote" WHERE id = ${quoteId} FOR UPDATE`;
+      await gate;
+      await tx.quote.update({ where: { id: quoteId }, data: { status: "cancelled" } });
+    }, { timeout: 30_000, maxWait: 10_000 });
+    const pending = settled(asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-05-01" }))));
+    const queued = await waitForLockWaiter();
+    release();
+    await holder;
+    const raced = await pending;
+    check("cancelled while the save waited: refused, nothing written", queued && refused(raced) && (await basePrisma.quote.findUniqueOrThrow({ where: { id: quoteId } })).stockWaitingSince === null, `queued=${queued} ${errorOf(raced)}`);
+    await basePrisma.quote.update({ where: { id: quoteId }, data: { status: "accepted" } });
+
+    console.log("\nTwo clears at once");
+    await asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-05-01" })));
+    const both = await Promise.all([settled(asA(() => stockIsIn(quoteId))), settled(asA(() => stockIsIn(quoteId)))]);
+    check("exactly one succeeds — the other finds nothing to clear", both.filter((r) => !refused(r)).length === 1 && (await wait()) === null, JSON.stringify(both.map(errorOf)));
+
+    console.log("\nThe supplier, with Suppliers switched on (review of #1248)");
+    const granted = await basePrisma.tenant.findUnique({ where: { id: a.tenantId }, select: { modules: true } });
+    await basePrisma.tenant.update({ where: { id: a.tenantId }, data: { modules: [...new Set([...(granted?.modules ?? "").split(",").filter(Boolean), "suppliers"])].join(",") } });
+    const ownVendor = await basePrisma.vendor.create({ data: { tenantId: a.tenantId, name: `Club Car ${SFX}`, kind: "oem" } });
+    const theirVendor = await basePrisma.vendor.create({ data: { tenantId: b.tenantId, name: `Bravo ${SFX}`, kind: "oem" } });
+    try {
+      const forged = await settled(asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-05-01", supplier: "Anyone at all" }))));
+      check("a typed supplier name is refused while Suppliers is on", refused(forged) && (await basePrisma.quote.findUniqueOrThrow({ where: { id: quoteId } })).stockSupplier === null, errorOf(forged));
+      const foreignVendor = await settled(asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-05-01", vendorId: theirVendor.id }))));
+      check("another workspace's supplier is refused", refused(foreignVendor) && (await basePrisma.quote.findUniqueOrThrow({ where: { id: quoteId } })).stockSupplier === null, errorOf(foreignVendor));
+      const chosen = await settled(asA(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-05-01", vendorId: ownVendor.id }))));
+      check("one of its own suppliers is stored by name", !refused(chosen) && (await basePrisma.quote.findUniqueOrThrow({ where: { id: quoteId } })).stockSupplier === ownVendor.name, errorOf(chosen));
+      await asA(() => stockIsIn(quoteId));
+    } finally {
+      await basePrisma.tenant.update({ where: { id: a.tenantId }, data: { modules: granted?.modules ?? "" } });
+    }
+
     console.log("\nWorkspaces");
     const foreign = await settled(asB(() => markWaitingOnStock(quoteId, form({ expectedAt: "2027-05-01" }))));
     const untouched = await basePrisma.quote.findUniqueOrThrow({ where: { id: quoteId } });
@@ -112,6 +171,7 @@ async function main() {
     await basePrisma.stockUnit.deleteMany({ where: { tenantId: { in: tenants } } });
     await basePrisma.purchaseOrder.deleteMany({ where: { tenantId: { in: tenants } } });
     await basePrisma.product.deleteMany({ where: { tenantId: { in: tenants } } });
+    await basePrisma.vendor.deleteMany({ where: { tenantId: { in: tenants } } });
     await teardown(fixture);
   }
   console.log(`\n${passed} passed, ${failed} failed`);

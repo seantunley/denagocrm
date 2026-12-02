@@ -1,6 +1,7 @@
 "use server";
 
 import { asActionResult, refuse, type ActionResult } from "@/lib/actionResult";
+import { LIVE_ACCEPTED, refuseUnlessLiveAccepted } from "@/lib/quoteLive";
 import { withActingStaffScope } from "@/lib/actingScope";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
@@ -84,18 +85,9 @@ async function attachStageDocument(
   }
 }
 
-/**
- * Money and a delivery date belong to a LIVE, ACCEPTED quote only: not a draft, sent, declined or cancelled one,
- * and not one in the trash or replaced by a revision. `markInvoiced` always required "accepted", and the deposit
- * required an invoice, so this used to hold by implication — until a workspace could switch the invoice step off
- * (review of #1247). Said outright now, and re-checked under the quote's lock.
- */
-const LIVE_ACCEPTED = { status: "accepted", deletedAt: null, supersededAt: null } as const;
-function refuseUnlessLiveAccepted(quote: { status: string; deletedAt: Date | null; supersededAt: Date | null }, what: string): void {
-  if (quote.deletedAt) refuse("This quote is in the trash — restore it first.");
-  if (quote.supersededAt) refuse("This quote was replaced by a newer revision — use that one.");
-  if (quote.status !== "accepted") refuse(`Only an accepted quote can ${what} — this one is ${quote.status}.`);
-}
+// Money and a delivery date belong to a LIVE, ACCEPTED quote only (lib/quoteLive.ts). `markInvoiced` always required
+// "accepted", and the deposit required an invoice, so this used to hold by implication — until a workspace could
+// switch the invoice step off (review of #1247). Said outright now, and re-checked under the quote's lock.
 
 function pickFile(formData: FormData): File | null {
   const file = formData.get("file");
