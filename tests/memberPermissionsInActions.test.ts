@@ -22,6 +22,8 @@ const state = {
   bound: null as { tenantId: string | null } | null,
   /** The workspace each role lookup was made in. */
   askedIn: [] as (string | null)[],
+  /** Tenant.ownerUserId, per workspace. */
+  owners: { t1: "owner1", t2: "owner2" } as Record<string, string>,
 };
 
 type Loader = (request: string, parent: { filename?: string } | undefined, isMain: boolean) => unknown;
@@ -33,18 +35,24 @@ loader._load = function (this: unknown, request: string, parent, isMain) {
     switch (request) {
       case "./db": return {
         basePrisma: {
-          // Tagged template: the values are (userId, tenantId, marker) when enforcing, (userId, marker) otherwise.
+          // Tagged template: the values are (userId, tenantId, marker, owner marker, tenantId, userId) when enforcing,
+          // (userId, marker, owner marker, tenantId, userId) otherwise — roles from any workspace, ownership from this one.
           $queryRaw: async (_strings: TemplateStringsArray, ...values: unknown[]) => {
-            const tenantId = values.length === 3 ? (values[1] as string | null) : "ANY";
-            state.askedIn.push(tenantId);
+            const enforcing = values.length === 6;
+            const roleTenant = enforcing ? (values[1] as string | null) : "ANY";
+            const [ownerTenant, ownerUser] = values.slice(-2) as [string | null, string];
+            state.askedIn.push(roleTenant);
             const rows = [{ key: "__rbac_initialized__" }];
-            if (tenantId === "t1" || tenantId === "ANY") rows.push({ key: "leads.edit" });
+            if (values[0] === "u1" && (roleTenant === "t1" || roleTenant === "ANY")) rows.push({ key: "leads.edit" });
+            if (ownerTenant !== null && state.owners[ownerTenant] === ownerUser) rows.push({ key: "__workspace_owner__" });
             return rows;
           },
         },
       };
       case "./tenantEnforcement": return { tenantEnforcing: () => state.enforcing };
       case "./tenantScope": return { currentTenantScope: () => state.bound };
+      case "./scopeRecovery": return { recoverStaffScopeFromSession: async () => null };
+      case "./permissions": return { PERMISSIONS: ["leads.edit", "cases.create", "docbuilder.manage"] };
     }
   }
   return realLoad.call(this, request, parent, isMain);
@@ -88,13 +96,38 @@ test("the lookup asks in the bound workspace, and only that one grants", async (
   assert.deepEqual(state.askedIn, ["t1", "t2"]);
 });
 
-test("enforcement off: the query is what it always was, and no workspace is worked out at all", async () => {
+test("enforcement off: roles are read from every workspace, as they always were", async () => {
   state.enforcing = false;
-  await getUserPermissions("u1");
+  state.bound = { tenantId: "t2" };
+  assert.ok((await getUserPermissions("u1")).has("leads.edit"));
   assert.deepEqual(state.askedIn, ["ANY"]);
-  const src = readFileSync("src/lib/permissionQuery.ts", "utf8");
-  assert.match(src, /const tenantId = enforcing \? await actingWorkspaceId\(\) : null;/);
 });
+
+for (const enforcing of [true, false]) {
+  const mode = enforcing ? "enforcing" : "off/monitor";
+  test(`${mode}: the acting workspace's owner holds every permission — and only there`, async () => {
+    state.enforcing = enforcing;
+    // Owner, acting in their own workspace, with no role at all.
+    state.bound = { tenantId: "t1" };
+    const own = await getUserPermissions("owner1");
+    for (const key of ["leads.edit", "cases.create", "docbuilder.manage"]) assert.ok(own.has(key), key);
+    // The same owner acting in another workspace: nothing from ownership.
+    state.bound = { tenantId: "t2" };
+    assert.equal((await getUserPermissions("owner1")).has("cases.create"), false);
+    // Another workspace's owner, acting here: nothing.
+    state.bound = { tenantId: "t1" };
+    assert.equal((await getUserPermissions("owner2")).has("cases.create"), false);
+    // An ordinary member: only their roles.
+    const member = await getUserPermissions("u1");
+    assert.equal(member.has("cases.create"), false);
+    assert.equal(member.has("__workspace_owner__"), false);
+    // No workspace bound or recoverable: ownership grants nothing.
+    state.bound = null;
+    assert.equal((await getUserPermissions("owner1")).has("cases.create"), false);
+    state.bound = { tenantId: null };
+    assert.equal((await getUserPermissions("owner1")).has("cases.create"), false);
+  });
+}
 
 test("the recovery is the shared, fully revalidating one — not a second way to read a cookie", () => {
   const src = readFileSync("src/lib/permissionQuery.ts", "utf8");
