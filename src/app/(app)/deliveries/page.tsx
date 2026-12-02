@@ -47,6 +47,9 @@ import { actingTenantId } from "@/lib/actingTenant";
 import { actingInvoiceStepOn } from "@/lib/deliveryInvoiceStep";
 import { getCompanyProfile } from "@/lib/companyProfile";
 import VendorDeliveries from "@/components/deliveries/VendorDeliveries";
+import { StockChip, StockWaitCardActions, WaitingOnStockStrip, type StripRow } from "@/components/deliveries/StockWait";
+import { prepDaysFor, stockWaitsFor } from "@/lib/stockWaitLoader";
+import { johannesburgDateKey } from "@/lib/activityDay";
 
 export const metadata = { title: "Deliveries" };
 
@@ -190,6 +193,22 @@ export default async function DeliveriesPage() {
   const xeroConnected = canManage && Boolean(await resolveIntegrationField(tenantId, "xero", "XERO_TENANT_ID"));
   // Payments come from Xero (2026-11-11): an invoice in Xero takes its deposit from there.
   const paymentsFromXero = await paymentsComeFromXero(tenantId);
+  // Waiting on stock (lib/stockWait.ts): a paid deal whose stock isn't in sits in the collapsed strip, not a column.
+  const [stockWaits, prepDays, stockSuppliers] = await Promise.all([
+    stockWaitsFor(quotes),
+    prepDaysFor(tenantId),
+    isModuleEnabled("suppliers").then((on) =>
+      on ? prisma.vendor.findMany({ where: { tenantId, deletedAt: null, kind: { not: "transport" } }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : null),
+  ]);
+  const todayStart = new Date(`${johannesburgDateKey(new Date())}T00:00:00+02:00`);
+  const onStrip = (quote: (typeof quotes)[number]) => colOf(quote) === "schedule" && stockWaits.has(quote.id);
+  const stripRows: StripRow[] = quotes.filter(onStrip).map((quote) => ({
+    id: quote.id,
+    number: quote.number,
+    who: quoteBillTo(quote, fleetsById.get(quote.fleetId ?? "") ?? null).name || "—",
+    model: quote.lead?.product?.name ?? quote.items[0]?.description ?? "Vehicle",
+    wait: stockWaits.get(quote.id)!,
+  }));
   const [bookings, transport, company] = bookable.length
     ? await Promise.all([
         prisma.vendorDelivery.findMany({
@@ -220,7 +239,7 @@ export default async function DeliveriesPage() {
     );
   };
 
-  const count = (key: Col) => quotes.filter((quote) => colOf(quote) === key).length;
+  const count = (key: Col) => quotes.filter((quote) => colOf(quote) === key && !onStrip(quote)).length;
   const quoteTotal = (quote: (typeof quotes)[number]) =>
     quotePricing(quote.items, quote.fees, {
       taxInclusive: quote.taxInclusive,
@@ -242,6 +261,7 @@ export default async function DeliveriesPage() {
           { label: "Active handovers", value: quotes.length },
           { label: "Ready / scheduled", value: count("schedule") + count("deliver") },
         ]} />
+        <WaitingOnStockStrip rows={stripRows} todayStart={todayStart} prepDays={prepDays} suppliers={stockSuppliers} canManage={canManage} />
         <MobileSection title="Handover queue" detail={`${quotes.length} vehicle${quotes.length === 1 ? "" : "s"}`}>
           {quotes.length === 0 ? (
             <div className="rounded-2xl border border-border bg-card py-10 text-center text-sm text-muted-foreground">No handovers in progress.</div>
@@ -251,7 +271,7 @@ export default async function DeliveriesPage() {
                 const model = quote.lead?.product?.name ?? quote.items[0]?.description ?? "Vehicle";
                 const who = quoteBillTo(quote, fleetsById.get(quote.fleetId ?? "") ?? null).name || "Customer";
                 const stageKey = colOf(quote);
-                const stage = columns.find((column) => column.key === stageKey);
+                const stage = onStrip(quote) ? { title: "Waiting on stock" } : columns.find((column) => column.key === stageKey);
                 const photos = photoCount(quote.id);
                 const checklist = checklistByQuote.get(quote.id);
                 const handover = checklist ? deliveryHandoverReadiness(checklist.templates, checklist.runs) : null;
@@ -389,6 +409,8 @@ export default async function DeliveriesPage() {
         ]}
       />
 
+      <WaitingOnStockStrip rows={stripRows} todayStart={todayStart} prepDays={prepDays} suppliers={stockSuppliers} canManage={canManage} />
+
       {onBoard.length === 0 ? (
         <div className="rounded-xl border border-border bg-card p-10 text-center shadow-sm">
           <div className="mx-auto mb-4 grid size-12 place-items-center rounded-full border border-border bg-muted/40 text-muted-foreground">
@@ -414,7 +436,7 @@ export default async function DeliveriesPage() {
       ) : (
         <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
           {columns.map((column) => {
-            const cards = onBoard.filter((quote) => colOf(quote) === column.key);
+            const cards = onBoard.filter((quote) => colOf(quote) === column.key && !onStrip(quote));
             return (
               <section key={column.key} className="overflow-hidden rounded-2xl border border-border bg-card/40">
                 <header className="relative border-b border-border bg-card/80 px-3.5 py-3">
@@ -482,6 +504,7 @@ export default async function DeliveriesPage() {
                             <span className={chip}><Wallet className="size-2.5" /> Deposit due</span>
                           ) : null}
                           {photos > 0 && <span className={chip}>📷 {photos}</span>}
+                          <StockChip wait={stockWaits.get(quote.id)} scheduledFor={quote.deliveryScheduledFor} todayStart={todayStart} />
                           {quote.deliveryScheduledFor && !quote.deliveredAt && (
                             <span className={chip}><Truck className="size-2.5" /> {formatDate(quote.deliveryScheduledFor)}</span>
                           )}
@@ -544,6 +567,9 @@ export default async function DeliveriesPage() {
                             <input type="file" name="file" accept=".pdf,image/*" className="block w-full text-xs text-muted-foreground file:btn-secondary file:btn-sm file:mr-2 file:border-0" />
                             <SaveButton className="btn-primary btn-sm w-full">Schedule delivery</SaveButton>
                           </SaveForm>
+                        )}
+                        {canManage && column.key !== "delivered" && (
+                          <StockWaitCardActions quoteId={quote.id} number={quote.number} wait={stockWaits.get(quote.id)} suppliers={stockSuppliers} />
                         )}
 
                         {/* DETAILS — everything that isn't the next step. Every card is an

@@ -1,6 +1,7 @@
 import type { AttentionSignal } from "./attention/score";
 import { dispositionAt, dispositionIsActive, parseAttentionDispositions } from "./attention/dispositions";
 import { deliveryStage } from "./daxBriefRules";
+import { deliveryAtRisk, etaPassed, type StockWait } from "./stockWait";
 import { NEW_LEAD_DAYS, NO_CONTACT_DAYS, agoPhrase, calendarDaysAgo } from "./leadScore";
 import { johannesburgDateKey } from "./activityDay";
 import { stamp } from "./assistantWhy";
@@ -86,6 +87,8 @@ export type StuckQuote = {
   depositPaidAt: Date | null;
   deliveryScheduledFor: Date | null;
   deliveredAt: Date | null;
+  /** Waiting on stock (stockWait.ts), when it is. */
+  stock?: StockWait | null;
 };
 
 export type StuckInput = {
@@ -143,7 +146,20 @@ function afterSigning(q: StuckQuote, now: Date, invoiceStep: boolean): StuckReas
         ? { kind: "after_signing", why: `${n} was invoiced on ${day(q.invoicedAt)} and the deposit hasn't been marked paid`, date: q.invoicedAt, link }
         : { kind: "after_signing", why: `${n} was signed${signed} and the deposit hasn't been marked paid`, date: q.signedAt, link };
     case "to_schedule":
+      // Waiting on stock (stockWait.ts): not booked because the stock isn't in — say so, and when it is due.
+      if (q.stock) {
+        const due = q.stock.eta
+          ? etaPassed(q.stock, todayStart)
+            ? `its stock was due ${day(q.stock.eta)} and still isn't in`
+            : `it is waiting on stock, due ${day(q.stock.eta)}`
+          : "it is waiting on stock, with no date from the supplier yet";
+        return { kind: "after_signing", why: `The deposit on ${n} was paid on ${day(q.depositPaidAt!)}; ${due}${q.stock.supplier ? ` (${q.stock.supplier})` : ""}`, date: q.depositPaidAt, link };
+      }
       return { kind: "after_signing", why: `The deposit on ${n} was paid on ${day(q.depositPaidAt!)} but delivery hasn't been booked`, date: q.depositPaidAt, link };
+    case "scheduled":
+      return q.stock && deliveryAtRisk(q.stock, q.deliveryScheduledFor)
+        ? { kind: "after_signing", why: `Delivery of ${n} is booked for ${day(q.deliveryScheduledFor!)} but ${q.stock.eta ? `its stock is only due ${day(q.stock.eta)}` : "its stock isn't in and has no date"}`, date: q.deliveryScheduledFor, link }
+        : null;
     case "overdue":
       return { kind: "after_signing", why: `Delivery of ${n} was booked for ${day(q.deliveryScheduledFor!)} and hasn't been marked delivered`, date: q.deliveryScheduledFor, link };
     default:

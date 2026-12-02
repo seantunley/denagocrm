@@ -122,6 +122,8 @@ export type DeliveryQuote = {
   depositPaidAt: Date | null;
   deliveryScheduledFor: Date | null;
   deliveredAt: Date | null;
+  /** Waiting on stock that is late or will miss the booked delivery (stockWait.ts) — the line to say, else absent. */
+  stockAlert?: string | null;
 };
 
 export type BriefInput = {
@@ -335,6 +337,9 @@ export function buildBrief(input: BriefInput): DaxBrief {
     group("finance", "orange", "🏦", financeRows, (n) => plural(n, "finance application to chase", "finance applications to chase"), "/finance", false),
     group("quote_viewed", "info", "👀", viewed, (n) => plural(n, "quote opened but not signed", "quotes opened but not signed"), "/quotes"),
     group("delivery_overdue", "orange", "🚚", deliveryRows("overdue"), (n) => plural(n, "delivery overdue", "deliveries overdue"), "/deliveries"),
+    group("stock_late", "orange", "🚢",
+      input.deliveries.filter((q) => q.stockAlert).map((q) => ({ leadId: null, name: `Q-${q.number}`, detail: `${q.customer} — ${q.stockAlert}`, href: "/deliveries", valueCents: 0 })),
+      (n) => plural(n, "delivery waiting on late stock", "deliveries waiting on late stock"), "/deliveries"),
     group("awaiting_deposit", "info", "💰", deliveryRows("awaiting_deposit"), (n) => plural(n, "delivery awaiting deposit", "deliveries awaiting deposit"), "/deliveries"),
     group("stale", "info", "💤", stale, (n) => plural(n, "stale deal worth recovering", "stale deals worth recovering"), "/leads/attention"),
   ].filter((item): item is BriefItem => item !== null);

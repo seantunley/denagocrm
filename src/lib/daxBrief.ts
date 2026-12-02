@@ -21,6 +21,8 @@ import { baseValueCents } from "./currencyRules";
 import { buildBrief, buildTeamRows, openingLine, type BriefLead, type DaxBrief, type NurtureReview, type OpeningLine, type TeamRow } from "./daxBriefRules";
 import { financeToChase } from "./dealFinance";
 import { actingInvoiceStepOn } from "./deliveryInvoiceStep";
+import { stockWaitsFor } from "./stockWaitLoader";
+import { deliveryAtRisk, etaPassed } from "./stockWait";
 import { getWorkspaceSetting } from "./settings";
 import { ownedWriteTenantId } from "./tenantWrite";
 import { openingLineKey, openingLineOn } from "./proactiveRules";
@@ -136,13 +138,31 @@ async function openDeliveries(user: PermissionUser, quoteIds: string[] | null) {
     orderBy: { updatedAt: "asc" },
     select: {
       id: true, number: true, invoicedAt: true, depositPaidAt: true, deliveryScheduledFor: true, deliveredAt: true,
+      leadId: true, stockWaitingSince: true, stockExpectedAt: true, stockSupplier: true, stockReference: true,
       contact: { select: { firstName: true, lastName: true } },
       lead: { select: { name: true } },
     },
   });
-  return rows.map(({ contact, lead, ...q }) => ({
-    ...q,
-    customer: (contact ? contactName(contact) : null) ?? lead?.name ?? "no customer",
+  // Waiting on stock that is late, or that a booked delivery would beat (stockWait.ts).
+  const waits = await stockWaitsFor(rows);
+  const todayStart = new Date(`${johannesburgDateKey(new Date())}T00:00:00+02:00`);
+  const day = (d: Date) => johannesburgDateKey(d);
+  const stockAlert = (q: (typeof rows)[number]): string | null => {
+    const wait = waits.get(q.id) ?? null;
+    if (deliveryAtRisk(wait, q.deliveryScheduledFor)) {
+      return wait?.eta ? `stock due ${day(wait.eta)}, after the ${day(q.deliveryScheduledFor!)} delivery` : `delivery ${day(q.deliveryScheduledFor!)} booked, stock not in and no date yet`;
+    }
+    return etaPassed(wait, todayStart) ? `stock was due ${day(wait!.eta!)} and isn't in — chase the supplier` : null;
+  };
+  return rows.map((q) => ({
+    id: q.id,
+    number: q.number,
+    invoicedAt: q.invoicedAt,
+    depositPaidAt: q.depositPaidAt,
+    deliveryScheduledFor: q.deliveryScheduledFor,
+    deliveredAt: q.deliveredAt,
+    customer: (q.contact ? contactName(q.contact) : null) ?? q.lead?.name ?? "no customer",
+    stockAlert: stockAlert(q),
   }));
 }
 

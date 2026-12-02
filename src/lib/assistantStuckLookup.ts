@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma } from "./db";
 import { actingInvoiceStepOn } from "./deliveryInvoiceStep";
+import { stockWaitsFor } from "./stockWaitLoader";
 import { collectAttentionSignals } from "./attention/signals";
 import type { AttentionSignal } from "./attention/score";
 import { dealTimelineWhere } from "./customerTimeline";
@@ -132,6 +133,7 @@ export async function stuckLookup(user: PermissionUser, needle: string): Promise
             id: true, number: true, status: true, currency: true, createdAt: true, validUntil: true, emailedAt: true, viewedAt: true, signedAt: true,
             declinedAt: true, declineReason: true, changeRequestedAt: true, changeRequestNote: true, contactId: true, leadId: true,
             invoicedAt: true, depositPaidAt: true, depositPaidCents: true, depositType: true, depositValue: true, deliveryScheduledFor: true, deliveredAt: true,
+            stockWaitingSince: true, stockExpectedAt: true, stockSupplier: true, stockReference: true,
           },
         })
       : Promise.resolve(null),
@@ -175,7 +177,9 @@ export async function stuckLookup(user: PermissionUser, needle: string): Promise
     const signedAt = quote.signedAt ?? latest(...(completed?.recipients.map((r) => r.signedAt) ?? []));
     const sentAt = latest(quote.emailedAt, ...requests.map((r) => r.sentAt));
     const send = sends.get(quote.id);
-    stuckQuote = { ...quote, sentAt, openedAt, signedAt, viaLink: requests.length > 0, emailOpen: send ? send.open ?? "untracked" : null, emailBounced: send?.bounced ?? false };
+    // Waiting on stock (stockWait.ts) — by hand, or an incoming unit on a purchase order.
+    const stock = quote.status === "accepted" ? (await stockWaitsFor([quote])).get(quote.id) ?? null : null;
+    stuckQuote = { ...quote, sentAt, openedAt, signedAt, viaLink: requests.length > 0, emailOpen: send ? send.open ?? "untracked" : null, emailBounced: send?.bounced ?? false, stock };
     const lastSeen = latest(...sittings.map((v) => v.lastSeenAt));
     quoteFacts = {
       quote: `Q-${quote.number}`,
