@@ -6,6 +6,8 @@ import { getEnabledModuleIds } from "@/lib/modules/enabled";
 import { hasAnyPermission, type PermissionUser } from "@/lib/permissions";
 import { listActingTenantStaff } from "@/lib/tenantActor";
 import type { Disposition } from "./dispositions";
+import { openableRecords } from "./load";
+import { activityHref } from "./rules";
 
 /**
  * My Work's other views (brief §6: "Completed", "Team (permission gated)") and the
@@ -36,7 +38,7 @@ export async function myDoneToday(user: PermissionUser, now: Date): Promise<Done
   const tenantId = await actingTenantId();
   const [activities, cases, jobs] = await Promise.all([
     (await hasAnyPermission(user, "activities.view", "activities.manage"))
-      ? prisma.activity.findMany({ where: { tenantId, assignedToId: user.id, status: "done", doneAt: { gte: since } }, select: { id: true, summary: true, doneAt: true, leadId: true } })
+      ? prisma.activity.findMany({ where: { tenantId, assignedToId: user.id, status: "done", doneAt: { gte: since } }, select: { id: true, summary: true, doneAt: true, leadId: true, contactId: true } })
       : [],
     modules.has("support") && (await hasAnyPermission(user, "cases.view_all", "cases.view_owned"))
       ? prisma.customerCase.findMany({ where: { tenantId, assignedToId: user.id, closedAt: { gte: since } }, select: { id: true, number: true, subject: true, closedAt: true } })
@@ -45,8 +47,11 @@ export async function myDoneToday(user: PermissionUser, now: Date): Promise<Done
       ? prisma.jobCard.findMany({ where: { tenantId, technicianId: user.id, completedAt: { gte: since }, deletedAt: null }, select: { id: true, number: true, completedAt: true } })
       : [],
   ]);
+  // The planned list's own rule (load.ts): the lead only if I may open it, else the contact, else /activities — an
+  // activity on someone else's deal never links into an access refusal (review of #1233).
+  const { leads, contacts } = await openableRecords(user, activities);
   return [
-    ...activities.map((a) => ({ key: `activity:${a.id}`, area: "Sales", title: a.summary, at: a.doneAt!, href: a.leadId ? `/leads/${a.leadId}` : "/activities" })),
+    ...activities.map((a) => ({ key: `activity:${a.id}`, area: "Sales", title: a.summary, at: a.doneAt!, href: activityHref(a, leads, contacts) })),
     ...cases.map((c) => ({ key: `case:${c.id}`, area: "Support", title: `#${c.number} · ${c.subject}`, at: c.closedAt!, href: `/cases/${c.id}` })),
     ...jobs.map((j) => ({ key: `jobcard:${j.id}`, area: "Workshop", title: `JC-${j.number}`, at: j.completedAt!, href: `/jobcards/${j.id}` })),
   ].sort((a, b) => b.at.getTime() - a.at.getTime());

@@ -135,11 +135,32 @@ export default async function MyWorkPage({ searchParams }: { searchParams: Promi
                   {rows.map((item) => (
                     <MobileDataCard key={workKey(item)}>
                       <MobileDataHeader
-                        title={<Link href={item.href} className="text-primary hover:underline">{item.title}</Link>}
-                        detail={item.reason}
+                        title={
+                          <>
+                            <Link href={item.href} className="text-primary hover:underline">{item.title}</Link>
+                            {item.kind === "suggestion" && (
+                              <span className="ml-2 text-[11px] font-normal text-muted-foreground" title="Worked out from the record, not a task someone set. It goes when the record changes.">Suggested</span>
+                            )}
+                          </>
+                        }
+                        detail={
+                          <>
+                            {item.reason}
+                            {/* The record the reason was read from — on the phone as on the desktop (review of #1233). */}
+                            {item.evidence && (
+                              <Link href={item.evidence.href} className="mt-0.5 block text-primary hover:underline" title="The record this reason was read from">
+                                Evidence: {item.evidence.label}
+                              </Link>
+                            )}
+                          </>
+                        }
                         aside={<StatusPill tone={DUE_TONE[item.bucket]}>{item.waiting ? "Waiting" : !item.due ? "No date" : item.bucket === "today" ? "Today" : formatDate(item.due, regional)}</StatusPill>}
                       />
-                      <Link href={item.href} className="btn-secondary btn-sm">{ACTION_LABEL[item.source.type]}<ArrowRight className="size-3.5" /></Link>
+                      {/* The desktop row's controls, on the phone too (review of #1233): snooze, and dismiss where allowed. */}
+                      <span className="flex items-center gap-1.5">
+                        <Link href={item.href} className="btn-secondary btn-sm">{ACTION_LABEL[item.source.type]}<ArrowRight className="size-3.5" /></Link>
+                        <WorkItemMenu itemKey={workKey(item)} dismissable={item.kind === "suggestion" && DISMISSABLE_SOURCES.has(item.source.type)} fingerprint={fingerprintOf(item)} />
+                      </span>
                     </MobileDataCard>
                   ))}
                 </MobileDataList>
