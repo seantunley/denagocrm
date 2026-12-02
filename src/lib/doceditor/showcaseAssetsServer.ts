@@ -20,8 +20,8 @@ export function showcaseAssetTokens(): Record<string, string> {
       return null;
     }
   };
-  const header = read(path.join(process.cwd(), "public", "branding", "quote", "header-table-mountain-panorama.jpg"));
-  const footer = read(path.join(process.cwd(), "public", "branding", "quote", "footer-table-mountain-skyline.jpg"));
+  const header = read(path.join(process.cwd(), "public", "branding", "quote", "header-layered-ridges.jpg"));
+  const footer = read(path.join(process.cwd(), "public", "branding", "quote", "footer-dusk-ridges.jpg"));
   cache = {
     ...(header ? { "asset.showcaseHeader": header } : {}),
     ...(footer ? { "asset.showcaseFooter": footer } : {}),

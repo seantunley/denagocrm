@@ -344,6 +344,8 @@ export const showcaseHeaderBlockSchema = z.object({
   /** Optional band photo. Only an inline `data:image/…` is ever rendered. */
   bgImage: z.string().default(""),
   showLogo: z.boolean().default(true),
+  /** How tall the logo is drawn (showcaseRender LOGO_HEIGHTS). Absent = standard, as before. */
+  logoSize: z.enum(["standard", "large", "xlarge"]).optional(),
   /** A slimmer band (no tagline) — the header repeated on a continuation page. */
   compact: z.boolean().optional(),
   style: bandStyle,

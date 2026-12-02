@@ -385,6 +385,18 @@ function acceptanceHtml(b: AcceptanceBlock, ctx: RenderCtx): string {
   </div>`;
 }
 
+/**
+ * Logo height in px: [full band, compact band]. Every size fits INSIDE the band's fixed height (118 − 40 padding,
+ * 72 − 24 compact, 196 − 46 classic), so a bigger logo never makes the header taller and never moves the
+ * signature lines placed below it. A tagline under the logo needs 22px, so with one the logo stops at 56.
+ */
+export const LOGO_HEIGHTS = { standard: [46, 30], large: [60, 38], xlarge: [76, 46] } as const;
+export function showcaseLogoHeight(block: { logoSize?: keyof typeof LOGO_HEIGHTS; compact?: boolean; style?: string; tagline: string }): number {
+  const [full, compact] = LOGO_HEIGHTS[block.logoSize ?? "standard"];
+  if (block.compact) return compact;
+  return block.style !== "classic" && block.tagline.trim() ? Math.min(full, 56) : full;
+}
+
 // ── the six showcase blocks ─────────────────────────────────────────
 export function showcaseBlockHtml(block: ShowcaseBlock, ctx: RenderCtx, logoDataUri?: string): string {
   switch (block.type) {
@@ -394,7 +406,7 @@ export function showcaseBlockHtml(block: ShowcaseBlock, ctx: RenderCtx, logoData
       // Compact: the band repeated on a continuation page — slimmer, no tagline.
       const c = Boolean(block.compact);
       const logo = block.showLogo && logoDataUri
-        ? `<img src="${esc(logoDataUri)}" alt="" style="height:${c ? 30 : 46}px;width:auto;display:block"/>`
+        ? `<img src="${esc(logoDataUri)}" alt="" style="height:${showcaseLogoHeight(block)}px;width:auto;display:block"/>`
         : `<div style="color:#fff;font-weight:800;font-size:${c ? 14 : 18}pt;letter-spacing:2px;${TEXT_SHADOW}">${esc(tok("{{company.name}}", ctx))}</div>`;
       // Classic: a taller band — logo and a short accent rule at the top; the
       // title (and a line under it) bottom-left; the labelled number bottom-right.
