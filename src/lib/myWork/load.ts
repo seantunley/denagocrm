@@ -97,8 +97,8 @@ async function myActivities(user: PermissionUser, now: Date): Promise<WorkItem[]
   }));
 }
 
-/** The lead and contact ids I may open — an empty set when I may open none of them. */
-async function openableRecords(user: PermissionUser, rows: { leadId: string | null; contactId: string | null }[]) {
+/** The lead and contact ids I may open — an empty set when I may open none of them. Shared with Done today (extras.ts). */
+export async function openableRecords(user: PermissionUser, rows: { leadId: string | null; contactId: string | null }[]) {
   const asSet = (ids: string[] | null) => (ids === null ? null : new Set(ids));
   const [leads, contacts] = await Promise.all([
     rows.some((r) => r.leadId) && (await hasAnyPermission(user, "leads.view_all", "leads.view_owned")) ? getAccessibleLeadIds(user).then(asSet) : new Set<string>(),
