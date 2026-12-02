@@ -22,6 +22,7 @@ import {
 import { loadBillToFleets, quoteBillTo } from "@/lib/quoteBillTo";
 import { editorDefaults, quoteFromLeadDefaults } from "@/lib/quoteFromLead";
 import { getCompanyProfile } from "@/lib/companyProfile";
+import { actingInvoiceStepOn } from "@/lib/deliveryInvoiceStep";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EmptyState, SectionHeading, StatusPill, Surface, WorkspaceToolbar } from "@/components/visual-system";
@@ -148,7 +149,9 @@ export default async function QuotesPage({
     hasPermission(user, "quotes.create"),
   ]);
 
-  const defaults = editorDefaults(quoteDefaults, (await getCompanyProfile()).name);
+  // The workspace's invoice step (deliveryInvoiceStep.ts): off, no "Print invoice" in the editor or the row menus.
+  const invoiceStep = await actingInvoiceStepOn();
+  const defaults = editorDefaults(quoteDefaults, (await getCompanyProfile()).name, invoiceStep);
   const contactOptions = contacts.map((contact) => ({ id: contact.id, label: contactName(contact) }));
   // `lead.title` is the MODEL someone wants, and a dealership sells the same few
   // models repeatedly — so preferring it made every option in the picker read
@@ -307,7 +310,7 @@ export default async function QuotesPage({
                       key={quote.id}
                       label={`Quote Q-${quote.number}`}
                       href={`/quotes/${quote.id}`}
-                      actions={quoteContextActions(quote, dealLabel)}
+                      actions={quoteContextActions(quote, dealLabel, invoiceStep)}
                     >
                     <MobileDataCard>
                       <MobileDataHeader
@@ -375,7 +378,7 @@ export default async function QuotesPage({
                           key={quote.id}
                           label={`Quote Q-${quote.number}`}
                           href={`/quotes/${quote.id}`}
-                          actions={quoteContextActions(quote, dealLabel)}
+                          actions={quoteContextActions(quote, dealLabel, invoiceStep)}
                         >
                         <tr tabIndex={0} data-nav-row="" data-nav-href={`/quotes/${quote.id}`} data-nav-lead={quote.leadId ?? undefined} className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">
                           <td>
@@ -421,11 +424,11 @@ export default async function QuotesPage({
 
 // Every row here came through getAccessibleQuoteIds — the same gate the print
 // routes apply with requireQuoteReadAccess.
-function quoteContextActions(quote: { id: string; status: string }, dealLabel: string): RecordContextAction[] {
+function quoteContextActions(quote: { id: string; status: string }, dealLabel: string, invoiceStep: boolean): RecordContextAction[] {
   return [
     { label: "Open editor", href: `/quotes?edit=${quote.id}`, icon: "edit" },
     { label: `${dealLabel} workspace`, href: `/deals/${quote.id}`, icon: "quote" },
     { label: "Print / PDF", href: `/quotes/${quote.id}/print`, icon: "print", newTab: true },
-    ...quotePrintLinks(quote).map((link) => ({ ...link, icon: "print" as const, newTab: true })),
+    ...quotePrintLinks(quote, invoiceStep).map((link) => ({ ...link, icon: "print" as const, newTab: true })),
   ];
 }

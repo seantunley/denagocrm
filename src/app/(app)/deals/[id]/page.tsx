@@ -38,6 +38,7 @@ import { getDealLifecycle } from "@/lib/dealLifecycleServer";
 import { readinessLabels } from "@/lib/dealLifecycle";
 import { formatDate, formatDateTime, formatZAR } from "@/lib/format";
 import { loadBillToFleet, quoteBillTo } from "@/lib/quoteBillTo";
+import { actingInvoiceStepOn } from "@/lib/deliveryInvoiceStep";
 import { payableTotalCents } from "@/lib/pricing";
 import { isStatementInvoice, receivedCents } from "@/lib/accountStatement";
 import { getRegionalSettings } from "@/lib/settings";
@@ -182,6 +183,7 @@ export default async function DealWorkspacePage({ params }: { params: Promise<{ 
     // Handover photos are read by DocumentsPanel itself, for every page that lists quotes.
   }));
   const currentQuotes = dealQuotes.filter((dealQuote) => dealQuote.supersededAt == null);
+  const invoiceStep = await actingInvoiceStepOn();
   // Upload goes on this quote, or the deal's current one when this one was revised.
   const uploadQuoteId = currentQuotes.some((dealQuote) => dealQuote.id === quote.id) ? quote.id : currentQuotes[0]?.id;
 
@@ -568,7 +570,8 @@ export default async function DealWorkspacePage({ params }: { params: Promise<{ 
                     { key: `${dealQuote.id}-q`, href: `/quotes/${dealQuote.id}/print`, icon: <FileText className="size-4 text-muted-foreground" />, label: `Quotation Q-${dealQuote.number}` },
                     ...(dealQuote.status === "accepted"
                       ? [
-                          { key: `${dealQuote.id}-i`, href: `/quotes/${dealQuote.id}/invoice`, icon: <ReceiptText className="size-4 text-muted-foreground" />, label: `Invoice Q-${dealQuote.number}` },
+                          // Not when the workspace invoices outside the CRM (deliveryInvoiceStep.ts, #1256).
+                          ...(invoiceStep ? [{ key: `${dealQuote.id}-i`, href: `/quotes/${dealQuote.id}/invoice`, icon: <ReceiptText className="size-4 text-muted-foreground" />, label: `Invoice Q-${dealQuote.number}` }] : []),
                           { key: `${dealQuote.id}-a`, href: `/quotes/${dealQuote.id}/agreement`, icon: <FileSignature className="size-4 text-muted-foreground" />, label: `Sales agreement Q-${dealQuote.number}` },
                           { key: `${dealQuote.id}-d`, href: `/quotes/${dealQuote.id}/delivery-note`, icon: <Truck className="size-4 text-muted-foreground" />, label: `Delivery note Q-${dealQuote.number}` },
                         ]

@@ -304,7 +304,7 @@ export default async function DeliveriesPage() {
                           <div className="space-y-4">
                             {/* Same tab on mobile, like the delivery note: keeps PWA back navigation. */}
                             <div className="flex flex-wrap gap-x-3 gap-y-1">
-                              {quotePrintLinks(quote).map((link) => (
+                              {quotePrintLinks(quote, invoiceStep).map((link) => (
                                 <a key={link.href} href={link.href} className="text-xs text-primary hover:underline">
                                   {link.label}
                                 </a>
@@ -591,7 +591,7 @@ export default async function DeliveriesPage() {
                         >
                           <div className="space-y-4">
                             <div className="flex flex-wrap gap-x-4 gap-y-1">
-                              {quotePrintLinks(quote).map((link) => (
+                              {quotePrintLinks(quote, invoiceStep).map((link) => (
                                 <a key={link.href} href={link.href} target="_blank" rel="noreferrer" className="text-sm text-primary hover:underline">
                                   🧾 {link.label}
                                 </a>

@@ -38,7 +38,7 @@ test("each desktop card: chips, ONE next step, the rest behind Details", () => {
   assert.match(desktop, /<ModalTrigger label="Record the deposit by hand"[\s\S]{0,300}action=\{markDepositPaid\.bind\(null, quote\.id\)\}/);
   // Details holds print links, corrections, Xero (when it isn't the next step) and bookings.
   const details = desktop.slice(desktop.indexOf("{/* DETAILS"), desktop.indexOf('{canManage && column.key === "deliver" && ('));
-  for (const piece of ["quotePrintLinks(quote)", "<FulfilmentCorrections", '{xeroConnected && column.key !== "payment" && <XeroInvoiceControl', "{deliveryBookings(quote)}"]) {
+  for (const piece of ["quotePrintLinks(quote, invoiceStep)", "<FulfilmentCorrections", '{xeroConnected && column.key !== "payment" && <XeroInvoiceControl', "{deliveryBookings(quote)}"]) {
     assert.ok(details.includes(piece), `Details has ${piece}`);
   }
   // The handover is one button that opens the checklist / signing / photos.

@@ -183,9 +183,14 @@ export default async function InvoicesPage({ searchParams }: { searchParams?: Pr
                 return (
                   <tr key={quote.id}>
                     <td data-primary className="whitespace-nowrap">
-                      <a href={`/quotes/${quote.id}/invoice`} target="_blank" rel="noreferrer" className="font-medium text-primary hover:underline">
-                        {formatInvoiceNumber(quote.invoiceNumber)}
-                      </a>
+                      {/* Invoicing outside the CRM (#1256): the INV number is the CRM's record, not a document to print. */}
+                      {invoiceStep ? (
+                        <a href={`/quotes/${quote.id}/invoice`} target="_blank" rel="noreferrer" className="font-medium text-primary hover:underline">
+                          {formatInvoiceNumber(quote.invoiceNumber)}
+                        </a>
+                      ) : (
+                        <span className="font-medium">{formatInvoiceNumber(quote.invoiceNumber)}</span>
+                      )}
                       <Link href={`/deals/${quote.id}`} className="ml-2 text-xs text-muted-foreground hover:underline">Q-{quote.number}</Link>
                     </td>
                     <td data-label="Customer">{quote.contact ? <Link href={`/contacts/${quote.contact.id}`} className="hover:underline">{who}</Link> : who}</td>

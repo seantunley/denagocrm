@@ -6,6 +6,7 @@ import { getAccessibleContactIds, getAccessibleVehicleIds, hasPermission, hasAny
 import { contactName } from "@/lib/format";
 import { editorDefaults, quoteFromLeadDefaults } from "@/lib/quoteFromLead";
 import { getCompanyProfile } from "@/lib/companyProfile";
+import { actingInvoiceStepOn } from "@/lib/deliveryInvoiceStep";
 import { isModuleEnabled } from "@/lib/modules/enabled";
 import { listActingTenantStaff } from "@/lib/tenantActor";
 import { fleetPicker } from "@/lib/fleetDirectory";
@@ -54,7 +55,7 @@ export async function GET(request: Request) {
         colors: product.colors.map((color) => color.name),
       })),
       contacts: contacts.map((contact) => ({ id: contact.id, label: contactName(contact) })),
-      quoteDefaults: editorDefaults(quoteDefaults, (await getCompanyProfile()).name),
+      quoteDefaults: editorDefaults(quoteDefaults, (await getCompanyProfile()).name, await actingInvoiceStepOn()),
       stages: [],
       users: [],
       vehicles: [],
@@ -160,7 +161,7 @@ export async function GET(request: Request) {
     users,
     fleetPicker: picker,
     regions: canCreateContact ? await workspaceRegions(await getActiveTenantId()) : NO_REGIONS,
-    quoteDefaults: quoteDefaults ? editorDefaults(quoteDefaults, (await getCompanyProfile()).name) : null,
+    quoteDefaults: quoteDefaults ? editorDefaults(quoteDefaults, (await getCompanyProfile()).name, await actingInvoiceStepOn()) : null,
     vehicles: vehicles.map((v) => ({ id: v.id, label: `${v.model} — ${contactName(v.contact)}` })),
   });
   });

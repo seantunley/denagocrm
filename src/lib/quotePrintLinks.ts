@@ -6,11 +6,15 @@
  * gate on requireQuoteReadAccess, i.e. quote view permission + access to this
  * quote (getAccessibleQuoteIds). Every place that renders these links only does
  * so for quotes that already passed that same check.
+ *
+ * `invoiceStep` is the workspace's switch (deliveryInvoiceStep.ts): off means it
+ * invoices outside the CRM, so the CRM doesn't offer an invoice to print (#1256).
+ * Every caller passes it — a missing one would quietly offer the invoice again.
  */
-export function quotePrintLinks(quote: { id: string; status: string }): { label: string; href: string }[] {
+export function quotePrintLinks(quote: { id: string; status: string }, invoiceStep: boolean): { label: string; href: string }[] {
   if (quote.status !== "accepted") return [];
   return [
-    { label: "Print invoice", href: `/quotes/${quote.id}/invoice` },
+    ...(invoiceStep ? [{ label: "Print invoice", href: `/quotes/${quote.id}/invoice` }] : []),
     { label: "Print sales agreement", href: `/quotes/${quote.id}/agreement` },
   ];
 }
