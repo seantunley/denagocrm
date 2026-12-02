@@ -19,6 +19,7 @@ import { invoiceTotalCents, receivedCents, statementInvoiceDate } from "@/lib/ac
 import { loadBillToFleets, quoteBillTo } from "@/lib/quoteBillTo";
 import { xeroOwnsPayments, xeroStatusLabel } from "@/lib/xeroInvoice";
 import { paymentsComeFromXero } from "@/lib/xero";
+import { invoiceStepOn } from "@/lib/deliveryInvoiceStep";
 import { ResponsiveEntityTable } from "@/components/responsive-patterns";
 
 export const metadata = { title: "Invoices" };
@@ -26,10 +27,10 @@ export const metadata = { title: "Invoices" };
 const FILTERS = { open: "Owing", xero: "Not in Xero", all: "All" } as const;
 type Filter = keyof typeof FILTERS;
 
-/** Where the delivery is — the same steps as the Deliveries board's columns. */
-function deliveryStage(quote: { invoicedAt: Date | null; depositPaidAt: Date | null; deliveryScheduledFor: Date | null; deliveredAt: Date | null }): string {
+/** Where the delivery is — the same steps as the Deliveries board's columns, with this workspace's invoice step. */
+function deliveryStage(quote: { invoicedAt: Date | null; depositPaidAt: Date | null; deliveryScheduledFor: Date | null; deliveredAt: Date | null }, invoiceStep: boolean): string {
   if (quote.deliveredAt) return `Delivered ${formatDate(quote.deliveredAt)}`;
-  if (!quote.invoicedAt || !quote.depositPaidAt) return "Awaiting payment";
+  if ((invoiceStep && !quote.invoicedAt) || !quote.depositPaidAt) return "Awaiting payment";
   if (!quote.deliveryScheduledFor) return "Ready to schedule";
   return `Scheduled ${formatDate(quote.deliveryScheduledFor)}`;
 }
@@ -51,6 +52,8 @@ export default async function InvoicesPage({ searchParams }: { searchParams?: Pr
   const tenantId = await actingTenantId();
   const xeroConnected = canManage && Boolean(await resolveIntegrationField(tenantId, "xero", "XERO_TENANT_ID"));
   const paymentsFromXero = await paymentsComeFromXero(tenantId);
+  // Off = this workspace invoices outside the CRM (deliveryInvoiceStep.ts): a deposit needs no "Mark invoiced".
+  const invoiceStep = await invoiceStepOn(tenantId);
   const moneyFmt = await getRegionalSettings();
 
   const quotes = await prisma.quote.findMany({
@@ -124,6 +127,12 @@ export default async function InvoicesPage({ searchParams }: { searchParams?: Pr
           ...(xeroConnected ? [{ label: "Not in Xero", value: notInXero.length, detail: "Send from the row", icon: RefreshCw, tone: notInXero.length ? ("primary" as const) : ("default" as const) }] : []),
         ]}
       />
+      {!invoiceStep && (
+        <p className="text-xs text-muted-foreground">
+          This workspace invoices outside the CRM (Settings → Quotes). The INV numbers here are the CRM&apos;s own record of
+          each accepted sale — what it uses for statements and balances; record deposits and payments against them.
+        </p>
+      )}
       {xeroConnected && (
         <p className="text-xs text-muted-foreground">
           {paymentsFromXero
@@ -187,7 +196,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams?: Pr
                       {xeroDiffers && <span className="block text-[10px] text-amber-300" title="Press Refresh to bring Xero's payments back">Xero: {formatZAR(quote.xeroAmountPaidCents ?? 0, fmt)}</span>}
                     </td>
                     <td data-label="Owing" className={`text-right tabular-nums ${owing > 0 ? "text-amber-300" : "text-muted-foreground"}`}>{formatZAR(Math.max(0, owing), fmt)}</td>
-                    <td data-label="Delivery" className="whitespace-nowrap text-xs text-muted-foreground">{deliveryStage(quote)}</td>
+                    <td data-label="Delivery" className="whitespace-nowrap text-xs text-muted-foreground">{deliveryStage(quote, invoiceStep)}</td>
                     <td data-label="Money" className="whitespace-nowrap">
                       {/* Deposit, payments and the statement — the deal page's own Payments panel
                           (DealPayments), so the arithmetic and the forms are the same everywhere. */}
@@ -198,7 +207,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams?: Pr
                       >
                         <div className="space-y-4">
                           {canManage && !fromXero && !quote.depositPaidAt && (
-                            quote.invoicedAt ? (
+                            quote.invoicedAt || !invoiceStep ? (
                               <SaveForm success="Deposit recorded" resetOnSuccess={false} action={markDepositPaid.bind(null, quote.id)} className="space-y-2 rounded-xl border border-border p-4">
                                 <p className="text-sm font-medium">Record the deposit</p>
                                 <input name="amount" inputMode="decimal" required placeholder={`Amount received (${currencySymbol(fmt)})`} aria-label={`Deposit amount received in ${fmt.currency}`} className="input" />

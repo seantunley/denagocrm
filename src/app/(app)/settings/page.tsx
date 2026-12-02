@@ -52,6 +52,8 @@ import { workspaceRegions } from "@/lib/regions";
 import { REGIONS_MAX } from "@/lib/regionRules";
 import { saveRegions } from "@/app/actions/regions";
 import { DEAL_BUILTINS, DEAL_FILE_CHECKLIST_KEY, isSupplierOnlyType, parseDealFileConfig } from "@/lib/dealFile";
+import { actingInvoiceStepOn } from "@/lib/deliveryInvoiceStep";
+import { saveInvoiceStep } from "@/app/actions/deliveryInvoiceStep";
 import { decryptValue } from "@/lib/settings";
 import { PUSH_KINDS } from "@/lib/push";
 import Link from "next/link";
@@ -164,6 +166,7 @@ export default async function SettingsPage({
       return ""; // encrypted value, key unavailable in this environment
     }
   };
+  const invoiceStep = tab === "quotes" ? await actingInvoiceStepOn() : true;
   const documentTypes = parseDocumentTypes(setting(DOCUMENT_TYPES_KEY));
   const dealFileConfig = parseDealFileConfig(setting(DEAL_FILE_CHECKLIST_KEY));
   const regional = regionalFrom(
@@ -857,6 +860,28 @@ export default async function SettingsPage({
                 <SaveButton className="btn-primary">Save quote defaults</SaveButton>
               </SaveForm>
             </Row>
+            {automotiveOn && (
+              <Row
+                title="Invoice step on the Deliveries board"
+                status={
+                  <span className="badge bg-muted text-muted-foreground">{invoiceStep ? "On" : "Off — invoiced outside the CRM"}</span>
+                }
+                action="Edit"
+              >
+                <p className="text-xs text-muted-foreground mb-4">
+                  On: an accepted quote is invoiced on the Deliveries board before its deposit is recorded. Off: you invoice
+                  outside the CRM, so it goes straight to the deposit — the amount and proof of payment are still recorded
+                  against the deal. To stop the deal file listing &ldquo;Invoice&rdquo;, untick it under Deal file checklist below.
+                </p>
+                <SaveForm success="Invoice step saved" resetOnSuccess={false} action={saveInvoiceStep} className="space-y-4 max-w-xl">
+                  <select name="invoiceStep" className="input w-72" defaultValue={invoiceStep ? "on" : "off"}>
+                    <option value="on">On — invoice, then the deposit</option>
+                    <option value="off">Off — straight to the deposit</option>
+                  </select>
+                  <SaveButton className="btn-primary">Save</SaveButton>
+                </SaveForm>
+              </Row>
+            )}
             <Row
               title="Document types"
               status={

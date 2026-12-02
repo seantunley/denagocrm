@@ -1,5 +1,6 @@
 import "server-only";
 import { prisma } from "./db";
+import { actingInvoiceStepOn } from "./deliveryInvoiceStep";
 import { collectAttentionSignals } from "./attention/signals";
 import type { AttentionSignal } from "./attention/score";
 import { dealTimelineWhere } from "./customerTimeline";
@@ -219,6 +220,7 @@ export async function stuckLookup(user: PermissionUser, needle: string): Promise
     setAside: setAsideNotes(lead.attentionDispositions, now),
     quote: stuckQuote,
     deliveries,
+    invoiceStep: deliveries ? await actingInvoiceStepOn() : true,
     ...conversation,
     lastContactAt,
   });

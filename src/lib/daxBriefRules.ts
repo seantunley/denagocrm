@@ -138,6 +138,8 @@ export type BriefInput = {
   viewedQuotes: ViewedQuote[];
   /** Accepted, undelivered quotes. Empty when deliveries are off or not theirs to see. */
   deliveries: DeliveryQuote[];
+  /** deliveryInvoiceStep.ts. Absent = on. */
+  invoiceStep?: boolean;
   team?: TeamRow[];
   /** Parked deals whose review day is today or has passed. */
   nurtureReviews?: NurtureReview[];
@@ -170,9 +172,14 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
  * by crmAssistant's `deliveries()` too), so the brief and the board agree on
  * what "overdue" means.
  */
-export function deliveryStage(q: DeliveryQuote, todayStart: Date): string {
+export function deliveryStage(
+  q: Pick<DeliveryQuote, "invoicedAt" | "depositPaidAt" | "deliveryScheduledFor" | "deliveredAt">,
+  todayStart: Date,
+  /** deliveryInvoiceStep.ts — off: no invoice step, an accepted quote waits on its deposit. */
+  invoiceStep = true,
+): string {
   if (q.deliveredAt) return "delivered";
-  if (!q.invoicedAt) return "to_invoice";
+  if (!q.invoicedAt && invoiceStep) return "to_invoice";
   if (!q.depositPaidAt) return "awaiting_deposit";
   if (!q.deliveryScheduledFor) return "to_schedule";
   return q.deliveryScheduledFor < todayStart ? "overdue" : "scheduled";
@@ -314,7 +321,7 @@ export function buildBrief(input: BriefInput): DaxBrief {
   const todayStart = new Date(`${johannesburgDateKey(now)}T00:00:00+02:00`);
   const deliveryRows = (stage: string): Row[] =>
     input.deliveries
-      .filter((q) => deliveryStage(q, todayStart) === stage)
+      .filter((q) => deliveryStage(q, todayStart, input.invoiceStep ?? true) === stage)
       .map((q) => ({ leadId: null, name: `Q-${q.number}`, detail: q.customer, href: "/deliveries", valueCents: 0 }));
 
   const groups = [

@@ -104,6 +104,8 @@ export type StuckInput = {
   quote: StuckQuote | null;
   /** The deliveries board is on, so a quote's invoice, deposit and delivery dates are kept. */
   deliveries: boolean;
+  /** deliveryInvoiceStep.ts. Absent = on. */
+  invoiceStep?: boolean;
   lastIn: { at: Date; channel: string } | null;
   lastOut: { at: Date; channel: string } | null;
   /** The last real contact either way — customerContact.ts's rule. */
@@ -127,15 +129,19 @@ export function waitingOn(lastIn: { at: Date } | null, lastOut: { at: Date } | n
 }
 
 /** A signed quote's next step on the deliveries board, while it is not done or booked ahead. */
-function afterSigning(q: StuckQuote, now: Date): StuckReason | null {
+function afterSigning(q: StuckQuote, now: Date, invoiceStep: boolean): StuckReason | null {
   const n = `Q-${q.number}`;
   const link = `/quotes/${q.id}`;
   const todayStart = new Date(`${day(now)}T00:00:00+02:00`);
-  switch (deliveryStage({ ...q, customer: "" }, todayStart)) {
+  const signed = q.signedAt ? ` on ${day(q.signedAt)}` : "";
+  switch (deliveryStage(q, todayStart, invoiceStep)) {
     case "to_invoice":
-      return { kind: "after_signing", why: `${n} was signed${q.signedAt ? ` on ${day(q.signedAt)}` : ""} but hasn't been invoiced yet`, date: q.signedAt, link };
+      return { kind: "after_signing", why: `${n} was signed${signed} but hasn't been invoiced yet`, date: q.signedAt, link };
     case "awaiting_deposit":
-      return { kind: "after_signing", why: `${n} was invoiced on ${day(q.invoicedAt!)} and the deposit hasn't been marked paid`, date: q.invoicedAt, link };
+      // With the invoice step off there may be no invoice date — the wait runs from signing.
+      return q.invoicedAt
+        ? { kind: "after_signing", why: `${n} was invoiced on ${day(q.invoicedAt)} and the deposit hasn't been marked paid`, date: q.invoicedAt, link }
+        : { kind: "after_signing", why: `${n} was signed${signed} and the deposit hasn't been marked paid`, date: q.signedAt, link };
     case "to_schedule":
       return { kind: "after_signing", why: `The deposit on ${n} was paid on ${day(q.depositPaidAt!)} but delivery hasn't been booked`, date: q.depositPaidAt, link };
     case "overdue":
@@ -191,7 +197,7 @@ export function stuckReasons(input: StuckInput): StuckReason[] {
       if (why && days >= QUOTE_UNOPENED_DAYS) reasons.push({ kind: "quote_unopened", why, date: q.sentAt, link });
     }
     if (input.deliveries && q.status === "accepted") {
-      const next = afterSigning(q, now);
+      const next = afterSigning(q, now, input.invoiceStep ?? true);
       if (next) reasons.push(next);
     }
   }

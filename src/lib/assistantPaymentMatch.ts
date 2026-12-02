@@ -1,6 +1,7 @@
 import "server-only";
 import type { z } from "zod";
 import { prisma } from "./db";
+import { actingInvoiceStepOn } from "./deliveryInvoiceStep";
 import { formatZAR } from "./format";
 import { formatInvoiceNumber } from "./invoiceNumber";
 import { quotePricing } from "./pricing";
@@ -30,12 +31,14 @@ export async function matchPayment(user: PermissionUser, args: z.infer<typeof ma
   // numbers happen to coincide. The base currency means the quotes with none set, as before the module.
   const { currency: base } = await getRegionalSettings();
   const paidIn = (args.currency ?? base).toUpperCase();
+  // A workspace that invoices outside the CRM never marks quotes invoiced: every accepted quote can be paid.
+  const invoiced = (await actingInvoiceStepOn()) ? { invoicedAt: { not: null } } : {};
   const quotes = await prisma.quote.findMany({
     where: {
-      status: "accepted", supersededAt: null, deletedAt: null, invoicedAt: { not: null }, ...(ids === null ? {} : { id: { in: ids } }),
+      status: "accepted", supersededAt: null, deletedAt: null, ...invoiced, ...(ids === null ? {} : { id: { in: ids } }),
       ...(paidIn === base ? { OR: [{ currency: null }, { currency: base }] } : { currency: paidIn }),
     },
-    orderBy: { invoicedAt: "desc" },
+    orderBy: [{ invoicedAt: { sort: "desc", nulls: "last" } }, { signedAt: "desc" }],
     take: CANDIDATES,
     select: {
       id: true, number: true, status: true, invoiceNumber: true, invoicedAt: true, signedAt: true, createdAt: true, deletedAt: true, supersededAt: true,

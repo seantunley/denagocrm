@@ -21,7 +21,11 @@
  *    changing between staging the file and confirming the deposit (forced, not
  *    hoped for — the test holds the quote's lock until the deposit is queued on
  *    it) leaves no deposit, no Document row and no staged file; two staff
- *    recording the deposit at once leave exactly one of each.
+ *    recording the deposit at once leave exactly one of each;
+ *  - with the invoice step off (review of #1247): an accepted, never-invoiced
+ *    quote takes its deposit, while a draft, sent, declined, cancelled, trashed
+ *    or replaced one is refused — and so is one cancelled while the deposit
+ *    waits on its lock; a cancelled quote can't be booked for delivery.
  *
  * SAFETY: refuses to run outside NODE_ENV=test on a *_test database, and removes
  * every row it creates (AuditEvent is append-only and is left, as everywhere).
@@ -36,7 +40,8 @@ import { __setTenantEnforcingForTests } from "../src/lib/tenantEnforcement";
 import type { PermissionUser } from "../src/lib/permissions";
 import { signFreshSession } from "../src/lib/session";
 import { recordQuotePayment, voidQuotePayment } from "../src/app/actions/quotePayments";
-import { correctDepositAmount, markDepositPaid } from "../src/app/actions/fulfilment";
+import { correctDepositAmount, markDepositPaid, scheduleDelivery } from "../src/app/actions/fulfilment";
+import { INVOICE_STEP_KEY } from "../src/lib/deliveryInvoiceStep";
 import { loadContactStatement } from "../src/lib/accountStatementLoader";
 import { deleteFile } from "../src/lib/storage";
 import { runAsSession, type ActingSession } from "./harness/actingSession";
@@ -108,7 +113,7 @@ async function waitForLockWaiter(timeoutMs = 15_000): Promise<boolean> {
 }
 
 /** An accepted, invoiced quote for R100 000 (VAT inclusive), on the rep's customer. */
-async function invoice(opts: { tenantId?: string; createdById?: string; deposit?: number; deleted?: boolean } = {}): Promise<{ id: string; number: number }> {
+async function invoice(opts: { tenantId?: string; createdById?: string; deposit?: number; deleted?: boolean; status?: string; invoiced?: boolean; superseded?: boolean } = {}): Promise<{ id: string; number: number }> {
   const quoteId = id(`q${quoteIds.length}`);
   const tenantId = opts.tenantId ?? T;
   const number = nextNumber++;
@@ -117,9 +122,10 @@ async function invoice(opts: { tenantId?: string; createdById?: string; deposit?
       id: quoteId,
       number,
       tenantId,
-      status: "accepted",
+      status: opts.status ?? "accepted",
       invoiceNumber: number,
-      invoicedAt: new Date(),
+      invoicedAt: opts.invoiced === false ? null : new Date(),
+      supersededAt: opts.superseded ? new Date() : null,
       contactId: tenantId === T ? CONTACT : null,
       createdById: opts.createdById ?? rep.id,
       depositPaidAt: opts.deposit != null ? new Date() : null,
@@ -329,6 +335,64 @@ async function main() {
     check("two staff recording the deposit at once: exactly one is recorded", results.filter(ok).length === 1 && /already recorded/.test(results.map(errorOf).join(" ")), JSON.stringify(results));
     check("…with exactly one proof, and the deposit is the winner's amount", proofs.length === 1 && (await depositOf(both.id)) === (winner === 0 ? 1_000_000 : 1_500_000), `${proofs.length} ${await depositOf(both.id)}`);
     check("…and only the winner's file remains", (await newFiles(beforeBoth)).length === 1 && (await newFiles(beforeBoth))[0] === proofs[0]?.storedName, (await newFiles(beforeBoth)).join(","));
+  }
+
+  console.log("\nInvoice step OFF: a deposit still needs a LIVE, ACCEPTED quote (review of #1247, P1)");
+  {
+    const prior = await basePrisma.appSetting.findUnique({ where: { tenantId_key: { tenantId: T, key: INVOICE_STEP_KEY } } });
+    await basePrisma.appSetting.upsert({
+      where: { tenantId_key: { tenantId: T, key: INVOICE_STEP_KEY } },
+      update: { value: "off" },
+      create: { tenantId: T, key: INVOICE_STEP_KEY, value: "off" },
+    });
+    try {
+      const accepted = await invoice({ invoiced: false });
+      const taken = await act(asRep, () => markDepositPaid(accepted.id, depositWithProof("20000")));
+      check("an accepted quote that was never invoiced takes its deposit", ok(taken) && (await depositOf(accepted.id)) === 2_000_000, errorOf(taken));
+
+      for (const [label, opts] of [
+        ["draft", { status: "draft" }],
+        ["sent", { status: "sent" }],
+        ["declined", { status: "declined" }],
+        ["cancelled", { status: "cancelled" }],
+        ["in the trash", { deleted: true }],
+        ["replaced by a revision", { superseded: true }],
+      ] as const) {
+        const q = await invoice({ invoiced: false, ...opts });
+        const before = await uploads();
+        const refused = await act(asRep, () => markDepositPaid(q.id, depositWithProof("20000"))).catch((error: Error) => ({ error: error.message }));
+        check(`a ${label} quote is refused a deposit — nothing recorded, no proof filed`,
+          !ok(refused) && (await depositOf(q.id)) === null && (await basePrisma.document.count({ where: { quoteId: q.id } })) === 0 && (await newFiles(before)).length === 0,
+          errorOf(refused));
+      }
+
+      // A deposit already on a quote that is then cancelled cannot be booked for delivery.
+      const cancelledPaid = await invoice({ invoiced: false, status: "cancelled", deposit: 1_000_000 });
+      const booked = await act(asRep, () => scheduleDelivery(cancelledPaid.id, form({ date: today }))).catch((error: Error) => ({ error: error.message }));
+      const after = await basePrisma.quote.findUnique({ where: { id: cancelledPaid.id } });
+      check("a cancelled quote with a deposit cannot be scheduled for delivery", !ok(booked) && after?.deliveryScheduledFor === null, errorOf(booked));
+
+      // Cancelled while the deposit's proof is staged and the deposit waits on the quote's lock.
+      const racing = await invoice({ invoiced: false });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const holder = basePrisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT id FROM "Quote" WHERE id = ${racing.id} AND "tenantId" = ${T} FOR UPDATE`;
+        await gate;
+        await tx.quote.update({ where: { id: racing.id }, data: { status: "cancelled" } });
+      }, { timeout: 30_000, maxWait: 10_000 });
+      const before = await uploads();
+      const pending = act(asRep, () => markDepositPaid(racing.id, depositWithProof("20000")));
+      const queued = await waitForLockWaiter();
+      release();
+      await holder;
+      const result = await pending;
+      check("cancelled while the deposit waited on the lock: refused under the lock", queued && /accepted/.test(errorOf(result)) && (await depositOf(racing.id)) === null, `queued=${queued} ${errorOf(result)}`);
+      check("…with no proof filed and the staged file gone", (await basePrisma.document.count({ where: { quoteId: racing.id } })) === 0 && (await newFiles(before)).length === 0);
+    } finally {
+      if (prior) await basePrisma.appSetting.update({ where: { tenantId_key: { tenantId: T, key: INVOICE_STEP_KEY } }, data: { value: prior.value } });
+      else await basePrisma.appSetting.deleteMany({ where: { tenantId: T, key: INVOICE_STEP_KEY } });
+    }
   }
 
   console.log("\nWorkspaces");
