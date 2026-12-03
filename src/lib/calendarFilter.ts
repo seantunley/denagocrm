@@ -1,7 +1,7 @@
 /**
- * The sales calendar's default view: appointments and blocked time only.
- * Calls, emails, follow-ups and to-dos are hidden until a type is picked
- * (or "All activities").
+ * The calendar's "Meetings, test drives & blocked time" filter: appointments
+ * and blocked time only. A choice in the type filter; the calendar itself opens
+ * on All activities (#1262).
  */
 export const CALENDAR_DEFAULT_VIEW = "default";
 

@@ -412,9 +412,9 @@ export default function CalendarWorkspace({
   const [view, setView] = useState<CalendarViewMode>("month");
   const [query, setQuery] = useState("");
   const [owner, setOwner] = useState("");
-  // The sales calendar opens on meetings, test drives and blocked time; the
-  // workshop calendar is all workshop bookings, so it keeps showing everything.
-  const defaultType = mode === "workshop" ? "" : CALENDAR_DEFAULT_VIEW;
+  // Both calendars open on All activities (#1262). Meetings, test drives and
+  // blocked time stays one pick away in the type filter.
+  const defaultType = "";
   const [type, setType] = useState(defaultType);
   const [attentionOnly, setAttentionOnly] = useState(false);
   const [selectedDate, setSelectedDate] = useState(() => {
