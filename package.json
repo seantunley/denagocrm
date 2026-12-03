@@ -167,7 +167,7 @@
     "lucide-react": "^1.72.0",
     "mailparser": "^3.14.3",
     "next": "16.4.6",
-    "node-forge": "^1.4.3",
+    "node-forge": "^1.4.4",
     "nodemailer": "^10.3.1",
     "platejs": "^53.5.2",
     "puppeteer-core": "^25.17.0",
