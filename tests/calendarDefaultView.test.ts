@@ -28,9 +28,11 @@ test("the three default-view types each have their own colour", () => {
   assert.doesNotMatch(ws, /border-amber-500\/35 bg-amber-500\/10/);
 });
 
-test("the sales calendar starts on the default view; Clear returns to it; workshop shows all", () => {
+test("the calendar starts on All activities; Clear returns to it; the meetings view stays a choice", () => {
+  // #1262 (2026-12-03): open on everything, not the meetings-only filter.
   const ws = readFileSync(new URL("../src/components/CalendarWorkspace.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-  assert.match(ws, /const defaultType = mode === "workshop" \? "" : CALENDAR_DEFAULT_VIEW;\n\s*const \[type, setType\] = useState\(defaultType\);/);
+  assert.match(ws, /const defaultType = "";\n\s*const \[type, setType\] = useState\(defaultType\);/);
+  assert.match(ws, /<option value=\{CALENDAR_DEFAULT_VIEW\}>/);
   assert.match(ws, /type === CALENDAR_DEFAULT_VIEW\s*\? inDefaultCalendarView\(event\)\s*: !type \|\| event\.type === type/);
   assert.match(ws, /setType\(defaultType\);/);
   assert.match(ws, /<option value="">All activities<\/option>/);
