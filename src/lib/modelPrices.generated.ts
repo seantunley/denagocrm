@@ -22,9 +22,11 @@ export const GENERATED_MODEL_PRICES: Readonly<Record<string, readonly [number, n
   "claude-opus-4-8": [5, 25, 6.25, 0.5],
   "claude-opus-5": [5, 25, 6.25, 0.5],
   "claude-opus-5-5": [4, 20, 5, 0.2],
+  "claude-opus-5-6": [4, 20, 5, 0.2],
   "claude-sonnet-4-5": [3, 15, 3.75, 0.3],
   "claude-sonnet-4-5-20250929": [3, 15, 3.75, 0.3],
   "claude-sonnet-4-6": [3, 15, 3.75, 0.3],
   "claude-sonnet-5": [2, 10, 2.5, 0.2],
   "claude-sonnet-5-5": [2, 10, 2.5, 0.1],
+  "claude-sonnet-5-6": [2, 10, 2.5, 0.1],
 };
